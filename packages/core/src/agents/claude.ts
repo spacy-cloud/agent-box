@@ -1,0 +1,268 @@
+/**
+ * Claude Code inside a sandbox (issue #55): when may it run without permission prompts
+ * ("bypass mode"), and which settings files make it start that way.
+ *
+ * Everything here is pure: the manager collects the facts about a sandbox, `checkClaudeBypass`
+ * decides, and `claudeSettings` / `claudeState` merge the two files Claude Code reads at start.
+ * abox never weakens a sandbox to make bypass possible: a failed condition only means that
+ * Claude starts in its normal mode, with prompts, and the human is told which condition failed.
+ */
+import { domainCovered } from '../policy/domains.js';
+import type {
+  AccessMode,
+  BackendKind,
+  IsolationLevel,
+  NetworkMode,
+  WorkspaceMode,
+} from '../types.js';
+import { isolationAtLeast } from '../types.js';
+
+/** The agents abox can start in a sandbox. */
+export const AGENT_KINDS = ['claude'] as const;
+export type AgentKind = (typeof AGENT_KINDS)[number];
+
+/** The built-in template made for Claude Code. */
+export const CLAUDE_TEMPLATE = 'claude-code';
+/** Destination Claude Code needs; the `anthropic` network preset. */
+export const CLAUDE_API_HOST = 'api.anthropic.com';
+/** Program started in the sandbox. */
+export const CLAUDE_PROGRAM = 'claude';
+
+/** The conditions, in the order they are checked; the first one that fails is reported. */
+export const BYPASS_CONDITIONS = [
+  'isolation',
+  'workspace',
+  'network',
+  'credentials',
+  'user',
+] as const;
+export type BypassCondition = (typeof BYPASS_CONDITIONS)[number];
+
+/** What the manager knows about a sandbox; collected from its record, never from inside it. */
+export interface AgentSandboxFacts {
+  backend: BackendKind;
+  isolation: IsolationLevel;
+  workspace: { mode: WorkspaceMode; access: AccessMode; sandboxPath: string } | null;
+  network: { mode: NetworkMode; allow: readonly string[] };
+  /** Extra mounts of the template (not the workspace). */
+  mounts: ReadonlyArray<{ hostPath: string; target: string; access: AccessMode }>;
+  /** How secrets are injected (refs only, never values). */
+  secretRefs: ReadonlyArray<{ ref: string; inject: string }>;
+  /** What the backend reported at create (`effective.provider`): privileged, capAdd, devices, mounts, user. */
+  provider: Record<string, unknown> | null;
+  /** The sandbox user as the template defined it; absent for sandboxes created before it was recorded. */
+  user: { name: string; uid: number; sudo: boolean } | null;
+}
+
+export type BypassDecision =
+  { bypass: true } | { bypass: false; condition: BypassCondition | 'requested'; reason: string };
+
+/** Workspace modes that give the sandbox its own files (nothing it writes reaches the project directly). */
+const COPY_MODES: ReadonlySet<WorkspaceMode> = new Set([
+  'copy',
+  'clone',
+  'worktree',
+  'sync',
+  'empty',
+]);
+
+/** Host paths that would hand the sandbox control over the host or over the human's Claude login. */
+function isHostControlPath(p: string): boolean {
+  const s = p.replace(/\/+$/, '');
+  return (
+    /\.sock$/.test(s) ||
+    /(^|\/)(docker|containerd|podman|crio)(\.sock)?$/.test(s) ||
+    /^\/(var\/)?run(\/|$)/.test(s)
+  );
+}
+function isClaudeConfigPath(p: string): boolean {
+  return /(^|\/)\.claude(\.json)?(\/|$)/.test(p);
+}
+
+function fail(condition: BypassCondition, reason: string): BypassDecision {
+  return { bypass: false, condition, reason };
+}
+
+function list(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : [];
+}
+
+/**
+ * Decides whether Claude Code may start in bypass mode in this sandbox. Every condition must hold;
+ * the first one that does not is returned with a sentence for the human.
+ */
+export function checkClaudeBypass(f: AgentSandboxFacts): BypassDecision {
+  // 1. real isolation: a container backend, not privileged, nothing added, no host control socket
+  if (f.backend !== 'docker' && f.backend !== 'podman') {
+    return fail(
+      'isolation',
+      f.backend === 'process'
+        ? 'the process backend has no isolation: Claude would run on the host'
+        : `backend '${f.backend}' is not a container backend (Docker or Podman)`,
+    );
+  }
+  if (!isolationAtLeast(f.isolation, 'container')) {
+    return fail('isolation', `isolation is '${f.isolation}', at least 'container' is needed`);
+  }
+  const p = f.provider;
+  if (!p) return fail('isolation', 'the backend did not report how the container is configured');
+  if (p['privileged'] !== false) return fail('isolation', 'the container is privileged');
+  const capAdd = list(p['capAdd']);
+  if (capAdd.length > 0) {
+    return fail('isolation', `the container has added capabilities (${capAdd.join(', ')})`);
+  }
+  if (list(p['devices']).length > 0)
+    return fail('isolation', 'host devices are passed into the container');
+  for (const m of list(p['mounts'])) {
+    const mm = (m ?? {}) as Record<string, unknown>;
+    const src = typeof mm['source'] === 'string' ? mm['source'] : '';
+    const dst = typeof mm['target'] === 'string' ? mm['target'] : '';
+    if (mm['type'] === 'bind' && (isHostControlPath(src) || isHostControlPath(dst))) {
+      return fail('isolation', `a host control path is mounted (${src || dst})`);
+    }
+    if (mm['type'] === 'bind' && isClaudeConfigPath(src)) {
+      return fail('credentials', `the host's Claude configuration is mounted (${src})`);
+    }
+  }
+
+  // 2. the workspace is the sandbox's own: no writable path into the project or the host
+  if (f.workspace) {
+    if (f.workspace.mode === 'mount' && f.workspace.access !== 'ro') {
+      return fail(
+        'workspace',
+        'the workspace is your project directory mounted read-write; Claude could change files your machine runs (git hooks, .envrc, editor tasks). Use copy, clone or worktree',
+      );
+    }
+    if (f.workspace.mode !== 'mount' && !COPY_MODES.has(f.workspace.mode)) {
+      return fail('workspace', `workspace mode '${f.workspace.mode}' is not a copy`);
+    }
+  }
+  for (const m of f.mounts) {
+    if (isClaudeConfigPath(m.hostPath)) {
+      return fail('credentials', `the host's Claude configuration is mounted (${m.hostPath})`);
+    }
+    if (isHostControlPath(m.hostPath)) {
+      return fail('isolation', `a host control path is mounted (${m.hostPath})`);
+    }
+    if (m.access !== 'ro') {
+      return fail('workspace', `${m.hostPath} is mounted read-write at ${m.target}`);
+    }
+  }
+
+  // 3. the network is an allowlist that reaches the Anthropic API
+  if (f.network.mode === 'open') {
+    return fail('network', 'the network is open; bypass mode needs an allowlist');
+  }
+  if (f.network.mode !== 'allowlist') {
+    return fail(
+      'network',
+      `the network is '${f.network.mode}': Claude cannot reach ${CLAUDE_API_HOST}`,
+    );
+  }
+  if (f.network.allow.includes('*')) {
+    return fail('network', "the allowlist contains '*', which allows every destination");
+  }
+  if (!domainCovered(CLAUDE_API_HOST, f.network.allow)) {
+    return fail('network', `the allowlist does not contain ${CLAUDE_API_HOST}`);
+  }
+
+  // 4. own, revocable credentials: an abox secret in the environment
+  if (!f.secretRefs.some((s) => s.inject === 'env')) {
+    return fail(
+      'credentials',
+      'no token: the template injects no secret as an environment variable (see "abox secret set claude-code-oauth-token")',
+    );
+  }
+
+  // 5. a non-root user without sudo (Claude Code refuses bypass mode as root anyway)
+  if (!f.user) {
+    return fail('user', 'the sandbox user is not known (sandbox created by an older abox)');
+  }
+  if (f.user.uid === 0 || f.user.sudo) {
+    return fail(
+      'user',
+      f.user.uid === 0 ? 'the sandbox user is root' : 'the sandbox user has sudo',
+    );
+  }
+  const reported = typeof p['user'] === 'string' ? p['user'] : '';
+  if (reported !== '' && /^0(:|$)/.test(reported)) {
+    return fail('user', 'the container runs as root');
+  }
+  return { bypass: true };
+}
+
+/** Claude Code options that switch the permission mode; refused in the arguments a human passes through. */
+const PERMISSION_ARGS = [
+  '--dangerously-skip-permissions',
+  '--allow-dangerously-skip-permissions',
+  '--permission-mode',
+];
+export function permissionArg(args: readonly string[]): string | undefined {
+  return args.find((a) => PERMISSION_ARGS.some((p) => a === p || a.startsWith(`${p}=`)));
+}
+
+/** argv for the terminal: the mode is set on the command line, which wins over every settings file. */
+export function claudeArgv(bypass: boolean, args: readonly string[]): string[] {
+  return [CLAUDE_PROGRAM, '--permission-mode', bypass ? 'bypassPermissions' : 'default', ...args];
+}
+
+type Json = Record<string, unknown>;
+
+function asObject(v: unknown): Json {
+  return v !== null && typeof v === 'object' && !Array.isArray(v) ? { ...(v as Json) } : {};
+}
+
+/** Parses a JSON object file from the sandbox; anything else (missing, broken, an array) counts as empty. */
+export function parseJsonObject(text: string | undefined): Json {
+  if (!text) return {};
+  try {
+    return asObject(JSON.parse(text) as unknown);
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * `~/.claude/settings.json`: the user settings in the sandbox, with the keys abox owns set for this
+ * start. In bypass mode the consent dialog and the offer to switch to auto mode are turned off; in
+ * normal mode those keys are removed again, so no earlier bypass start leaves them behind.
+ */
+export function claudeSettings(existing: Json, bypass: boolean): Json {
+  const out = asObject(existing);
+  const permissions = asObject(out['permissions']);
+  if (bypass) {
+    permissions['defaultMode'] = 'bypassPermissions';
+    permissions['disableAutoMode'] = 'disable';
+    out['skipDangerousModePermissionPrompt'] = true;
+  } else {
+    if (permissions['defaultMode'] === 'bypassPermissions') delete permissions['defaultMode'];
+    delete permissions['disableAutoMode'];
+    delete out['skipDangerousModePermissionPrompt'];
+  }
+  out['permissions'] = permissions;
+  return out;
+}
+
+/**
+ * `~/.claude.json`: Claude Code's own state. Onboarding is marked done (it would try to reach the
+ * network before the first prompt). The workspace is marked trusted only in bypass mode: in normal
+ * mode the trust question stays the human's.
+ */
+export function claudeState(existing: Json, workspacePath: string, bypass: boolean): Json {
+  const out = asObject(existing);
+  out['hasCompletedOnboarding'] = true;
+  if (bypass) {
+    const projects = asObject(out['projects']);
+    const project = asObject(projects[workspacePath]);
+    project['hasTrustDialogAccepted'] = true;
+    // `projects` keys are paths chosen by abox; defineProperty keeps a path like "__proto__" an own key
+    Object.defineProperty(projects, workspacePath, {
+      value: project,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    out['projects'] = projects;
+  }
+  return out;
+}

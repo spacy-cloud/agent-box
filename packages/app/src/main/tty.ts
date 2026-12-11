@@ -37,15 +37,24 @@ export interface TtyDeps {
   ): void;
   openSandbox(id: string, size: TtySize): Promise<TerminalBackend>;
   openSsh(host: string, size: TtySize): Promise<TerminalBackend>;
+  /** An agent in a sandbox (`startAgent`): the manager picks the command and the permission mode. */
+  openAgent(
+    id: string,
+    agent: 'claude',
+    bypass: boolean,
+    size: TtySize,
+  ): Promise<{ backend: TerminalBackend; mode: NonNullable<TtyOpened['agentMode']> }>;
   maxSessions?: number;
 }
 
 export type TtyTarget =
-  ({ kind: 'sandbox'; id: string } & TtySize) | ({ kind: 'ssh'; host: string } & TtySize);
+  | ({ kind: 'sandbox'; id: string } & TtySize)
+  | ({ kind: 'ssh'; host: string } & TtySize)
+  | ({ kind: 'agent'; agent: 'claude'; id: string; bypass?: boolean } & TtySize);
 
 interface Session {
   backend: TerminalBackend;
-  kind: 'sandbox' | 'ssh';
+  kind: TtyTarget['kind'];
 }
 
 export class TtyManager {
@@ -64,10 +73,15 @@ export class TtyManager {
       });
     }
     const size = { cols: target.cols, rows: target.rows };
-    const backend =
-      target.kind === 'sandbox'
-        ? await this.d.openSandbox(target.id, size)
-        : await this.d.openSsh(target.host, size);
+    let backend: TerminalBackend;
+    let agentMode: TtyOpened['agentMode'];
+    if (target.kind === 'sandbox') backend = await this.d.openSandbox(target.id, size);
+    else if (target.kind === 'ssh') backend = await this.d.openSsh(target.host, size);
+    else {
+      const r = await this.d.openAgent(target.id, target.agent, target.bypass !== false, size);
+      backend = r.backend;
+      agentMode = r.mode;
+    }
     const sessionId = randomUUID();
     this.sessions.set(sessionId, { backend, kind: target.kind });
     backend.onData((data) => {
@@ -77,7 +91,13 @@ export class TtyManager {
       if (!this.sessions.delete(sessionId)) return;
       this.d.send('evt:tty-exit', { sessionId, code, ...(reason ? { reason } : {}) });
     });
-    return { sessionId, kind: target.kind, label: backend.label, ...size };
+    return {
+      sessionId,
+      kind: target.kind,
+      label: backend.label,
+      ...size,
+      ...(agentMode ? { agentMode } : {}),
+    };
   }
 
   input(sessionId: string, data: string): void {

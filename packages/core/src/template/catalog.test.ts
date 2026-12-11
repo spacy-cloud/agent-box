@@ -37,6 +37,7 @@ describe('builtin templates', () => {
     const names = (await catalog.list()).map((t) => t.name);
     expect(names).toEqual([
       'alpine-min',
+      'claude-code',
       'flutter-dev',
       'host-shell',
       'node-dev',

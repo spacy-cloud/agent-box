@@ -81,6 +81,19 @@ const tty = new TtyManager({
     const session = await requireRuntime().abox.attach({ contextId: 'human' }, id, size);
     return backendFromTtySession(session, id);
   },
+  openAgent: async (id, agent, bypass, size) => {
+    const s = await requireRuntime().abox.startAgent({ contextId: 'human' }, id, {
+      agent,
+      bypass,
+      ...size,
+    });
+    return {
+      backend: backendFromTtySession(s, id),
+      mode: s.bypass
+        ? { bypass: true }
+        : { bypass: false, condition: s.condition, reason: s.reason },
+    };
+  },
   openSsh: async (hostId, size) => {
     const rt = requireRuntime();
     const profile = rt.hostRegistry.require(hostId);

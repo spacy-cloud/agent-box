@@ -473,6 +473,7 @@ reports "not available in this Alpine release" for _any_ `apk` failure, which ca
 | `go`         | `proxy.golang.org`, `sum.golang.org`                                                                                |
 | `pub`        | `pub.dev`                                                                                                           |
 | `packagist`  | `packagist.org`, `repo.packagist.org`                                                                               |
+| `anthropic`  | `api.anthropic.com`                                                                                                 |
 
 Presets are expanded into plain domains when the template is resolved; `abox template show <name>`
 prints the resulting list. Unknown preset names are an error.
@@ -799,26 +800,28 @@ can copy, or extend as in [Customising a built-in template](#customising-a-built
 The sizes and build times given below were measured for the newer stack templates on one machine
 with a fast connection; a build downloads the toolchains once and is cached afterwards.
 
-| Template      | Use it for                                                               | Network             |
-| ------------- | ------------------------------------------------------------------------ | ------------------- |
-| `alpine-min`  | tiny throwaway shell tasks and tests                                     | none                |
-| `host-shell`  | last resort, **no isolation** (process backend)                          | open                |
-| `node-dev`    | JavaScript/TypeScript: Node.js 24 LTS, pnpm 10 (and Corepack), npm, Vite | npm, github         |
-| `py-dev`      | Python 3.13 with uv, `pyproject.toml` projects, pytest, ruff             | pypi, github        |
-| `py-offline`  | numpy/pandas evaluation scripts                                          | none                |
-| `py-uv`       | pure-Python code and uv environments (python backend)                    | pypi                |
-| `rust-dev`    | Rust crates (stable)                                                     | crates, github      |
-| `flutter-dev` | Flutter and Dart: analyze, test, format, web and Linux builds            | pub, github         |
-| `tauri-dev`   | Tauri 2 apps: cargo check/build/test/clippy, pnpm and Vite               | crates, npm, github |
-| `php-dev`     | plain PHP websites and libraries: Composer, PHPUnit, `php -S`            | packagist, github   |
-| `shell-dev`   | linting and formatting bash, fish and Lua scripts and configs            | none                |
+| Template      | Use it for                                                                 | Network                |
+| ------------- | -------------------------------------------------------------------------- | ---------------------- |
+| `alpine-min`  | tiny throwaway shell tasks and tests                                       | none                   |
+| `host-shell`  | last resort, **no isolation** (process backend)                            | open                   |
+| `node-dev`    | JavaScript/TypeScript: Node.js 24 LTS, pnpm 10 (and Corepack), npm, Vite   | npm, github            |
+| `py-dev`      | Python 3.13 with uv, `pyproject.toml` projects, pytest, ruff               | pypi, github           |
+| `py-offline`  | numpy/pandas evaluation scripts                                            | none                   |
+| `py-uv`       | pure-Python code and uv environments (python backend)                      | pypi                   |
+| `rust-dev`    | Rust crates (stable)                                                       | crates, github         |
+| `flutter-dev` | Flutter and Dart: analyze, test, format, web and Linux builds              | pub, github            |
+| `tauri-dev`   | Tauri 2 apps: cargo check/build/test/clippy, pnpm and Vite                 | crates, npm, github    |
+| `php-dev`     | plain PHP websites and libraries: Composer, PHPUnit, `php -S`              | packagist, github      |
+| `shell-dev`   | linting and formatting bash, fish and Lua scripts and configs              | none                   |
+| `claude-code` | Claude Code itself in the sandbox, started by you with `abox agent claude` | anthropic, npm, github |
 
 The stack templates (`node-dev`, `py-dev`, `py-uv`, `rust-dev`, `tauri-dev`, `flutter-dev`,
 `php-dev`) declare [package caches](#package-caches), so a second sandbox of a project skips the
 dependency download.
 
 Agents only see and may only use the templates their policy lists; the built-in policy allows every
-built-in template except `host-shell` (isolation `none`), with the `npm`, `pypi`, `crates`, `pub`,
+built-in template except `host-shell` (isolation `none`) and `claude-code` (for you only, see
+[Claude inside a sandbox](claude-code.md#claude-inside-a-sandbox)), with the `npm`, `pypi`, `crates`, `pub`,
 `packagist` and `github` presets. A `policy.yaml` of your own replaces that list (`abox policy edit`).
 
 ### Flutter and Dart: `flutter-dev`

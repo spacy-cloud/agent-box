@@ -130,6 +130,17 @@ function describe(e: AuditEntry): Described | undefined {
         durationMs: int(d['durationMs']),
         exitCode: int(d['exitCode']),
       });
+    case 'agent.start':
+      return base(
+        'exec',
+        d['bypass'] === true ? 'Claude started in bypass mode' : 'Claude started in normal mode',
+        text(d['agent'], 40),
+        {
+          condition: text(d['condition'], 40),
+          reason: text(d['reason']),
+          message: text(d['message']),
+        },
+      );
     case 'sandbox.takeover':
       return base('exec', 'Human took over', undefined, { message: text(d['message']) });
     case 'sandbox.takeover.end':
@@ -256,6 +267,7 @@ const ACTIONS_OF_KIND: Record<ActivityKind, string[]> = {
     'sandbox.process_stop',
     'sandbox.attach',
     'sandbox.attach.end',
+    'agent.start',
     'sandbox.takeover',
     'sandbox.takeover.end',
   ],

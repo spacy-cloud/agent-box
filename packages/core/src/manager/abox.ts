@@ -60,6 +60,7 @@ import { activity, recentActivity } from './activity.js';
 import { draftTemplateFromProject, planTemplateSave, saveTemplate } from './template-save.js';
 import { allowNetwork, networkLog, proposeNetworkPolicy } from './network-log.js';
 import { listPortForwards, removePortForward } from './ports.js';
+import { checkAgent, startAgent } from './agent.js';
 import { Internals } from './internals.js';
 import type { AboxOptions } from './internals.js';
 import {
@@ -88,6 +89,9 @@ import type {
   AgentTokenView,
   ApprovalDecision,
   ApprovalView,
+  AgentCheckResult,
+  AgentSession,
+  AgentStartOptions,
   AttachOptions,
   AuditEntry,
   AuditFilter,
@@ -585,6 +589,18 @@ export class Abox {
    */
   attach(caller: Caller, id: string, opts: AttachOptions): Promise<TtySession> {
     return attachSandbox(this.I, caller, id, opts);
+  }
+  /**
+   * Human only. Starts an agent (Claude Code) in an interactive terminal of a running sandbox. Bypass
+   * mode (no permission prompts) only when the sandbox meets every condition; otherwise normal mode,
+   * and the result says which condition failed. Audited as `agent.start` plus the terminal entries.
+   */
+  startAgent(caller: Caller, id: string, opts: AgentStartOptions): Promise<AgentSession> {
+    return startAgent(this.I, caller, id, opts);
+  }
+  /** Human only. Would `startAgent` use bypass mode in this sandbox, and if not, why? Changes nothing. */
+  checkAgent(caller: Caller, id: string, agent: string): Promise<AgentCheckResult> {
+    return checkAgent(this.I, caller, id, agent);
   }
   /** Human only. Host file/dir -> sandbox. The host path must not be a protected path (~/.ssh, ...). */
   copyIn(caller: Caller, id: string, hostPath: string, sandboxPath: string): Promise<void> {

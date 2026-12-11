@@ -1,0 +1,54 @@
+apiVersion: 1
+name: claude-code
+description: >-
+  Claude Code (latest from npm at image build) with Node.js 24 and git on Ubuntu 24.04, run by a
+  non-root user without sudo. Network is limited to the Anthropic API, the npm registry and GitHub.
+  Needs the abox secret claude-code-oauth-token (from "claude setup-token"). Start Claude with
+  "abox agent claude": it runs without permission prompts only when the sandbox meets every
+  condition (see docs/claude-code.md).
+backend: docker
+isolation: container
+
+base:
+  os: ubuntu:24.04
+
+tools:
+  - node@24
+  - git
+
+packages:
+  npm: ['@anthropic-ai/claude-code']
+
+workspace:
+  mode: worktree
+  path: /workspace
+  access: rw
+
+resources:
+  cpus: 2
+  memory: 4g
+  pids: 512
+  ttl: 4h
+
+network:
+  mode: allowlist
+  presets: [anthropic, npm, github]
+
+env:
+  # no telemetry, error reporting or update checks: api.anthropic.com is the only destination Claude needs
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+  DISABLE_AUTOUPDATER: '1'
+
+# The long-lived token from "claude setup-token", stored with "abox secret set claude-code-oauth-token".
+# It becomes CLAUDE_CODE_OAUTH_TOKEN; to use an API key instead, map the secret to ANTHROPIC_API_KEY in
+# config.yaml (secrets: { claude-code-oauth-token: { env: ANTHROPIC_API_KEY } }).
+secrets:
+  - ref: claude-code-oauth-token
+    inject: env
+
+caches:
+  - name: npm-cache
+    path: ~/.npm
+
+labels:
+  use-for: running Claude Code inside the sandbox ("abox agent claude"), started by a human only

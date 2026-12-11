@@ -638,6 +638,16 @@ export const IPC = {
   'tty:open': z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('sandbox'), id, ...ttySize }).strict(),
     z.object({ kind: z.literal('ssh'), host: hostId, ...ttySize }).strict(),
+    // Claude Code in the sandbox: the renderer names the agent, abox decides the command and the mode.
+    z
+      .object({
+        kind: z.literal('agent'),
+        agent: z.literal('claude'),
+        id,
+        bypass: z.boolean().optional(),
+        ...ttySize,
+      })
+      .strict(),
   ]),
   'tty:input': z.object({ sessionId, data: z.string().min(1).max(TTY_MAX_INPUT) }).strict(),
   'tty:resize': z.object({ sessionId, ...ttySize }).strict(),
