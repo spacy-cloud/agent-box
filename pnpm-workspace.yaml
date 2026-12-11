@@ -6,7 +6,10 @@ onlyBuiltDependencies:
   - cpu-features
   - ssh2
 overrides:
-  # electron-builder (app-builder-lib, @electron/rebuild -> node-gyp 12) still asks for tar 7, which
-  # has open advisories (GHSA-p96f-8xj2-g85p and others) fixed only in tar 8. Its API is unchanged
-  # for the calls they make (extract/create); remove once electron-builder depends on tar 8.
-  'tar@<8.0.2': ^8.1.7
+  # electron-builder still asks for tar 7, which has open advisories (GHSA-p96f-8xj2-g85p and others)
+  # fixed only in tar 8. app-builder-lib's calls (tar.extract({ file, cwd, strip })) work unchanged
+  # with tar 8. node-gyp 12 (via @electron/rebuild) extracts a header stream, which tar 8 rejects, so
+  # it is lifted to node-gyp 13 (tar 8; its only breaking change is Node >= 24.15). Remove both once
+  # electron-builder depends on tar 8.
+  'app-builder-lib>tar': ^8.1.7
+  '@electron/rebuild>node-gyp': ^13.2.0

@@ -510,11 +510,11 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 ### Security
 
 - Dependencies: Electron 44.12.2 (GHSA-jr5w-w6x2-84p9, distrust of the compromised eMudhra intermediate
-  certificates); node-gyp 13.2 and a pnpm override that lifts electron-builder's `tar` 7 to `tar` 8.1
-  (GHSA-p96f-8xj2-g85p and further `tar` advisories, used when the build downloads and unpacks Electron and Node
-  headers). Remaining `pnpm audit` findings (minimatch 9/10 and glob 7 inside electron-builder's
-  `@electron/asar` and `@electron/universal`) have no fix compatible with those packages; they only match the
-  build's own file patterns.
+  certificates); node-gyp 13.2 (`tar` 8), also for `@electron/rebuild`, and app-builder-lib's `tar` lifted from 7
+  to 8.1 by pnpm overrides (GHSA-p96f-8xj2-g85p and further `tar` advisories; used when the build unpacks a
+  downloaded Electron and Node headers). Remaining `pnpm audit` findings: minimatch 9/10 (in app-builder-lib,
+  `@electron/asar`, `@electron/universal`) and glob 7 (in `@electron/asar`), which have no fix compatible with
+  those packages and only match the build's own file patterns.
 - Reads and listings of a stopped Docker sandbox use the sandbox user's permissions:
   `/etc/shadow`, links to it and files in root-only directories are refused instead of being read
   as root.
