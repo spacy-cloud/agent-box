@@ -9,6 +9,19 @@ import { AboxError } from '@abox/core';
 type HeaderArg = Parameters<tar.Pack['entry']>[0];
 type TarSource = tar.Extract extends AsyncIterable<infer S> ? S : never;
 
+/**
+ * Write an entry without a body (directory, symlink, hardlink, ...). Since tar-stream 3.3 a
+ * symlink header without `linkname` makes the packer read the link target from the entry body,
+ * so the entry only completes once that body is ended. End it here, so such an entry is written
+ * with an empty target (which extraction refuses) instead of stalling the whole archive.
+ */
+export function packVoidEntry(pack: tar.Pack, header: HeaderArg): Promise<void> {
+  return new Promise<void>((res, rej) => {
+    const body = pack.entry(header, (err) => (err ? rej(err) : res()));
+    if (header.type === 'symlink' && !header.linkname) body.end(undefined);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Small in-memory archives
 // ---------------------------------------------------------------------------
@@ -261,9 +274,7 @@ export function reownArchive(source: Readable, ids: { uid: number; gid: number }
         const isFile = h.type === 'file' || h.type === 'contiguous-file' || !h.type;
         if (!isFile || !h.size) {
           await drain(entry);
-          await new Promise<void>((res, rej) =>
-            pack.entry({ ...h, size: 0 }, (err) => (err ? rej(err) : res())),
-          );
+          await packVoidEntry(pack, { ...h, size: 0 });
           continue;
         }
         const out = pack.entry(h, () => undefined);

@@ -8,7 +8,9 @@ import {
   extractArchiveSafe,
   makeExcluder,
   packHostPath,
+  packVoidEntry,
   readFirstEntry,
+  reownArchive,
   tarEntries,
   tarFromEntries,
 } from './tar.js';
@@ -65,9 +67,8 @@ async function evil(
         mode: e.type === 'directory' ? 0o755 : 0o644,
         size: e.type && e.type !== 'file' ? 0 : (e.data ?? '').length,
       };
-      const cb = (err?: Error | null): void => (err ? rej(err) : res());
-      if (h.type === 'file') pack.entry(h, e.data ?? '', cb);
-      else pack.entry(h, cb);
+      if (h.type === 'file') pack.entry(h, e.data ?? '', (err) => (err ? rej(err) : res()));
+      else packVoidEntry(pack, h).then(res, rej);
     });
   }
   pack.finalize();
@@ -512,6 +513,41 @@ describe('extractArchiveSafe: names with a backslash', () => {
       message: expect.stringContaining('non-portable'),
     });
   });
+});
+
+describe('reownArchive', () => {
+  it('passes a symlink with an empty target through instead of stalling (tar-stream >= 3.3)', async () => {
+    const out = reownArchive(
+      await evil([
+        { name: 'ws/', type: 'directory' },
+        { name: 'ws/l', type: 'symlink', linkname: '' },
+        { name: 'ws/f.txt', data: 'hi' },
+      ]),
+      { uid: 1234, gid: 5678 },
+    );
+    const seen: Array<{ name: string; type?: string; linkname?: string | null; uid?: number }> = [];
+    for await (const entry of tarEntries(out)) {
+      const h = entry.header;
+      seen.push({ name: h.name, type: h.type ?? undefined, linkname: h.linkname, uid: h.uid });
+      entry.resume();
+    }
+    expect(seen.map((e) => e.name)).toEqual(['ws/', 'ws/l', 'ws/f.txt']);
+    expect(seen[1]).toMatchObject({ type: 'symlink', uid: 1234 });
+    expect(seen[1]?.linkname ?? '').toBe('');
+    // and the safe extractor still refuses that entry
+    await expect(
+      extractArchiveSafe(
+        reownArchive(
+          await evil([
+            { name: 'ws/', type: 'directory' },
+            { name: 'ws/l', type: 'symlink', linkname: '' },
+          ]),
+          { uid: 1, gid: 1 },
+        ),
+        path.join(dir, 'out'),
+      ),
+    ).rejects.toMatchObject({ code: 'policy_denied' });
+  }, 10_000);
 });
 
 describe('readFirstEntry', () => {
