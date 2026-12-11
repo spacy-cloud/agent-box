@@ -28,8 +28,8 @@ import type { Internals, StoredEffective } from './internals.js';
 import type { AgentCheckResult, AgentSession, AgentStartOptions, Caller } from './types.js';
 import { errMessage } from './util.js';
 
-/** Settings files are small; a bigger one is not Claude's and is replaced. */
-const SETTINGS_READ_MAX = 1024 * 1024;
+/** Claude's state file grows with its history; above this abox refuses rather than replace it. */
+const SETTINGS_READ_MAX = 16 * 1024 * 1024;
 
 function agentKind(v: unknown): AgentKind {
   if (typeof v === 'string' && (AGENT_KINDS as readonly string[]).includes(v))
@@ -95,7 +95,14 @@ async function readJson(
   const provider = await I.providerForRecord(rec);
   try {
     const r = await provider.readFile(rec.id, path, SETTINGS_READ_MAX);
-    return r.truncated ? {} : parseJsonObject(r.data.toString('utf8'));
+    if (r.truncated) {
+      throw new AboxError(
+        'conflict',
+        `${path} in the sandbox is larger than ${SETTINGS_READ_MAX / 1024 / 1024} MiB; abox does not replace it`,
+        { hint: 'Shrink or remove the file in the sandbox, or use a new sandbox.' },
+      );
+    }
+    return parseJsonObject(r.data.toString('utf8'));
   } catch (e) {
     if (e instanceof AboxError && e.code === 'not_found') return {};
     throw e;
@@ -124,6 +131,9 @@ export async function startAgent(
     args.some((a) => typeof a !== 'string' || a.length > 4096 || a.includes('\0'))
   ) {
     throw new AboxError('invalid_input', 'args must be at most 200 strings without NUL');
+  }
+  if (o.bypass !== undefined && typeof o.bypass !== 'boolean') {
+    throw new AboxError('invalid_input', 'bypass must be true or false');
   }
   const refused = permissionArg(args);
   if (refused) {
@@ -181,20 +191,28 @@ export async function startAgent(
     });
     throw e;
   }
-  I.audit(ctx.owner, 'agent.start', {
-    sandboxId: rec.id,
-    decision: 'allow',
-    details: {
-      agent: kind,
-      bypass,
-      ...(decision.bypass ? {} : { condition: decision.condition, reason: decision.reason }),
-    },
-  });
-  const session: TtySession = await attachSandbox(I, caller, rec.id, {
-    cols: o.cols ?? 80,
-    rows: o.rows ?? 24,
-    argv: claudeArgv(bypass, args),
-  });
+  const details = {
+    agent: kind,
+    bypass,
+    ...(decision.bypass ? {} : { condition: decision.condition, reason: decision.reason }),
+  };
+  let session: TtySession;
+  try {
+    session = await attachSandbox(I, caller, rec.id, {
+      cols: o.cols ?? 80,
+      rows: o.rows ?? 24,
+      argv: claudeArgv(bypass, args),
+    });
+  } catch (e) {
+    // audited as started only once the terminal is open
+    I.audit(ctx.owner, 'agent.start', {
+      sandboxId: rec.id,
+      decision: 'error',
+      details: { ...details, message: errMessage(e) },
+    });
+    throw e;
+  }
+  I.audit(ctx.owner, 'agent.start', { sandboxId: rec.id, decision: 'allow', details });
   return Object.assign(session, {
     agent: kind,
     sandboxId: rec.id,

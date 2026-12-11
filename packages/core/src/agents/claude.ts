@@ -7,6 +7,7 @@
  * abox never weakens a sandbox to make bypass possible: a failed condition only means that
  * Claude starts in its normal mode, with prompts, and the human is told which condition failed.
  */
+import { posix } from 'node:path';
 import { domainCovered } from '../policy/domains.js';
 import type {
   AccessMode,
@@ -68,15 +69,21 @@ const COPY_MODES: ReadonlySet<WorkspaceMode> = new Set([
 
 /** Host paths that would hand the sandbox control over the host or over the human's Claude login. */
 function isHostControlPath(p: string): boolean {
-  const s = p.replace(/\/+$/, '');
+  const s = posix.normalize(p).replace(/\/+$/, '');
   return (
     /\.sock$/.test(s) ||
     /(^|\/)(docker|containerd|podman|crio)(\.sock)?$/.test(s) ||
     /^\/(var\/)?run(\/|$)/.test(s)
   );
 }
+/** `~/.claude`, `~/.claude.json` and their siblings (`.claude.json.backup`, `.claude-work`, macOS `.Claude`). */
 function isClaudeConfigPath(p: string): boolean {
-  return /(^|\/)\.claude(\.json)?(\/|$)/.test(p);
+  return /(^|\/)\.claude([.\-_][^/]*)?(\/|$)/i.test(posix.normalize(p));
+}
+
+/** Engine namespace modes that share the host's (or another container's) namespace. */
+function sharedNamespace(v: unknown): boolean {
+  return typeof v === 'string' && (v === 'host' || v.startsWith('container:'));
 }
 
 function fail(condition: BypassCondition, reason: string): BypassDecision {
@@ -107,12 +114,25 @@ export function checkClaudeBypass(f: AgentSandboxFacts): BypassDecision {
   const p = f.provider;
   if (!p) return fail('isolation', 'the backend did not report how the container is configured');
   if (p['privileged'] !== false) return fail('isolation', 'the container is privileged');
-  const capAdd = list(p['capAdd']);
+  const capAdd =
+    typeof p['capAdd'] === 'string' ? [p['capAdd']].filter(Boolean) : list(p['capAdd']);
   if (capAdd.length > 0) {
     return fail('isolation', `the container has added capabilities (${capAdd.join(', ')})`);
   }
   if (list(p['devices']).length > 0)
     return fail('isolation', 'host devices are passed into the container');
+  for (const ns of ['pidMode', 'ipcMode', 'utsMode', 'networkMode'] as const) {
+    if (sharedNamespace(p[ns])) {
+      return fail('isolation', `the container shares a namespace (${ns} ${String(p[ns])})`);
+    }
+  }
+  const unconfined = list(p['securityOpt']).find(
+    (o) => typeof o === 'string' && /unconfined|^label[=:]disable$/i.test(o),
+  );
+  if (unconfined !== undefined) {
+    return fail('isolation', `a security profile is switched off (${String(unconfined)})`);
+  }
+  const workspaceTarget = f.workspace ? posix.normalize(f.workspace.sandboxPath) : undefined;
   for (const m of list(p['mounts'])) {
     const mm = (m ?? {}) as Record<string, unknown>;
     const src = typeof mm['source'] === 'string' ? mm['source'] : '';
@@ -122,6 +142,15 @@ export function checkClaudeBypass(f: AgentSandboxFacts): BypassDecision {
     }
     if (mm['type'] === 'bind' && isClaudeConfigPath(src)) {
       return fail('credentials', `the host's Claude configuration is mounted (${src})`);
+    }
+    // the engine's own view: a writable host directory other than the workspace
+    if (
+      mm['type'] === 'bind' &&
+      mm['readOnly'] !== true &&
+      dst !== '' &&
+      posix.normalize(dst) !== workspaceTarget
+    ) {
+      return fail('workspace', `${src || 'a host directory'} is mounted read-write at ${dst}`);
     }
   }
 
@@ -159,8 +188,14 @@ export function checkClaudeBypass(f: AgentSandboxFacts): BypassDecision {
       `the network is '${f.network.mode}': Claude cannot reach ${CLAUDE_API_HOST}`,
     );
   }
-  if (f.network.allow.includes('*')) {
-    return fail('network', "the allowlist contains '*', which allows every destination");
+  const wildcard = f.network.allow.find((a) => a.includes('*'));
+  if (wildcard !== undefined) {
+    return fail(
+      'network',
+      wildcard === '*'
+        ? "the allowlist contains '*', which allows every destination"
+        : `the allowlist contains the wildcard '${wildcard}'; bypass mode needs exact destinations`,
+    );
   }
   if (!domainCovered(CLAUDE_API_HOST, f.network.allow)) {
     return fail('network', `the allowlist does not contain ${CLAUDE_API_HOST}`);
@@ -185,7 +220,7 @@ export function checkClaudeBypass(f: AgentSandboxFacts): BypassDecision {
     );
   }
   const reported = typeof p['user'] === 'string' ? p['user'] : '';
-  if (reported !== '' && /^0(:|$)/.test(reported)) {
+  if (reported !== '' && /^(0|root)(:|$)/.test(reported)) {
     return fail('user', 'the container runs as root');
   }
   return { bypass: true };
@@ -245,16 +280,18 @@ export function claudeSettings(existing: Json, bypass: boolean): Json {
 
 /**
  * `~/.claude.json`: Claude Code's own state. Onboarding is marked done (it would try to reach the
- * network before the first prompt). The workspace is marked trusted only in bypass mode: in normal
- * mode the trust question stays the human's.
+ * network before the first prompt). The workspace is marked trusted only in bypass mode; in normal
+ * mode the mark is removed again, so the trust question stays the human's.
  */
 export function claudeState(existing: Json, workspacePath: string, bypass: boolean): Json {
   const out = asObject(existing);
   out['hasCompletedOnboarding'] = true;
-  if (bypass) {
-    const projects = asObject(out['projects']);
-    const project = asObject(projects[workspacePath]);
-    project['hasTrustDialogAccepted'] = true;
+  const projects = asObject(out['projects']);
+  const own = Object.prototype.hasOwnProperty.call(projects, workspacePath);
+  if (bypass || own) {
+    const project = asObject(own ? projects[workspacePath] : undefined);
+    if (bypass) project['hasTrustDialogAccepted'] = true;
+    else delete project['hasTrustDialogAccepted'];
     // `projects` keys are paths chosen by abox; defineProperty keeps a path like "__proto__" an own key
     Object.defineProperty(projects, workspacePath, {
       value: project,

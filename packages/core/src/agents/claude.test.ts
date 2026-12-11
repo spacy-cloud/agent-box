@@ -42,16 +42,18 @@ describe('checkClaudeBypass', () => {
     expect(checkClaudeBypass(facts())).toEqual({ bypass: true });
     for (const mode of ['copy', 'clone', 'sync', 'empty'] as const) {
       expect(
-        checkClaudeBypass(facts({ workspace: { mode, access: 'rw', sandboxPath: '/w' } })).bypass,
+        checkClaudeBypass(facts({ workspace: { mode, access: 'rw', sandboxPath: '/workspace' } }))
+          .bypass,
       ).toBe(true);
     }
     expect(checkClaudeBypass(facts({ backend: 'podman', isolation: 'hardened' })).bypass).toBe(
       true,
     );
+    // a wildcard, even one that covers the API, is not an exact destination
     expect(
       checkClaudeBypass(facts({ network: { mode: 'allowlist', allow: ['*.anthropic.com'] } }))
         .bypass,
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('refuses the process backend: Claude would run on the host', () => {
@@ -108,8 +110,9 @@ describe('checkClaudeBypass', () => {
     expect(d.condition).toBe('workspace');
     expect(d.reason).toMatch(/git hooks/);
     expect(
-      checkClaudeBypass(facts({ workspace: { mode: 'mount', access: 'ro', sandboxPath: '/w' } }))
-        .bypass,
+      checkClaudeBypass(
+        facts({ workspace: { mode: 'mount', access: 'ro', sandboxPath: '/workspace' } }),
+      ).bypass,
     ).toBe(true);
     expect(
       failed(facts({ mounts: [{ hostPath: '/home/u/data', target: '/data', access: 'rw' }] }))

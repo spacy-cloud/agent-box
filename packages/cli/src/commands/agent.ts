@@ -14,6 +14,24 @@ import { resolveSandboxId } from '../ids.js';
 import { invalid } from '../parse.js';
 import { requireTerminal, runTerminal } from './run.js';
 
+/**
+ * Was `value` (what commander gave the optional [sandbox]) written after "--"? Commander hands the
+ * first operand after "--" to [sandbox] when no sandbox was named: in "abox agent claude -- 'fix
+ * the bug'" the prompt is an argument for claude, not a sandbox name.
+ */
+function afterDashDash(cmd: Command, value: string): boolean {
+  let root: Command = cmd;
+  while (root.parent) root = root.parent;
+  // `rawArgs` is set by commander's parse but not in its typings; without it the old behaviour stays
+  const raw = (root as Command & { rawArgs?: unknown }).rawArgs;
+  if (!Array.isArray(raw)) return false;
+  const args = raw as string[];
+  const dd = args.indexOf('--');
+  if (dd < 0) return false;
+  const at = args.lastIndexOf('claude', dd);
+  return !args.slice(at + 1, dd).includes(value);
+}
+
 /** One line for the human: bypass on, or which condition failed. */
 export function describeAgentMode(cli: Cli, r: AgentCheckResult): string {
   if (r.bypass) {
@@ -71,11 +89,12 @@ export function registerAgent(program: Command, cli: Cli): void {
           name?: string;
           yes?: boolean;
         },
+        cmd: Command,
       ) => {
         // "abox agent claude -- -c": commander hands the first operand after "--" to [sandbox]
         let ref = sandboxArg;
         let args = rest ?? [];
-        if (ref !== undefined && ref.startsWith('-')) {
+        if (ref !== undefined && (ref.startsWith('-') || afterDashDash(cmd, ref))) {
           args = [ref, ...args];
           ref = undefined;
         }

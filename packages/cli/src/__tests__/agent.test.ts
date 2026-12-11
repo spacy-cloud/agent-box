@@ -77,6 +77,17 @@ describe('abox agent claude', () => {
     expect((await run(t, ['agent', 'claude', '--mode', 'copy'], open)).code).toBe(2);
   });
 
+  it('reads text after "--" as arguments for claude, not as a sandbox', async () => {
+    const s = stub({ agent: 'claude', sandboxId: ID, bypass: true });
+    const open = { openRuntime: () => Promise.resolve(s.rt) };
+    const none = await run(t, ['--json', 'agent', 'claude', '--check', '--', 'fix the bug'], open);
+    expect(none.code).toBe(2);
+    expect(none.json.message).toContain('--check needs a sandbox');
+    const named = await run(t, ['agent', 'claude', ID, '--check', '--', 'fix the bug'], open);
+    expect(named.code, named.stderr).toBe(0);
+    expect(s.calls).toEqual([{ caller: { contextId: 'human' }, id: ID, agent: 'claude' }]);
+  });
+
   it('is listed in the help', async () => {
     const h = await run(t, ['agent', 'claude', '--help']);
     expect(h.stdout).toContain('--no-bypass');

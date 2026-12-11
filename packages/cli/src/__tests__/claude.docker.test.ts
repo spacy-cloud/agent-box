@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Caller } from '@abox/core';
 import { openAbox, type AboxRuntime } from '@abox/runtime';
@@ -19,6 +22,7 @@ describe.runIf(DOCKER)('Claude Code in a Docker sandbox', () => {
   let t: TestEnv;
   let rt: AboxRuntime;
   let id = '';
+  const extra: string[] = [];
 
   const sh = async (script: string): Promise<{ code: number; out: string }> => {
     const r = await rt.abox.exec(HUMAN, id, { argv: ['sh', '-c', script], timeoutMs: 60_000 });
@@ -41,9 +45,9 @@ describe.runIf(DOCKER)('Claude Code in a Docker sandbox', () => {
   }, 900_000);
 
   afterAll(async () => {
-    if (id) {
-      await rt.abox.stopSandbox(HUMAN, id).catch(() => undefined);
-      await rt.abox.removeSandbox(HUMAN_YES, id).catch(() => undefined);
+    for (const sid of [id, ...extra].filter(Boolean)) {
+      await rt.abox.stopSandbox(HUMAN, sid).catch(() => undefined);
+      await rt.abox.removeSandbox(HUMAN_YES, sid).catch(() => undefined);
     }
     await rt?.close();
     t.cleanup();
@@ -122,4 +126,30 @@ describe.runIf(DOCKER)('Claude Code in a Docker sandbox', () => {
       true,
     );
   }, 120_000);
+
+  it('a git worktree workspace (the template default) keeps bypass mode', async () => {
+    const repo = join(t.home, 'repo');
+    mkdirSync(repo, { recursive: true });
+    const git = (...args: string[]): void => {
+      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.org', ...args], {
+        cwd: repo,
+      });
+      expect(r.status, String(r.stderr)).toBe(0);
+    };
+    git('init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'a.txt'), 'one\n');
+    git('add', '.');
+    git('commit', '-q', '-m', 'init');
+    const r = await rt.abox.createSandbox(HUMAN_YES, {
+      template: 'claude-code',
+      name: 'claude-wt',
+      workspace: { path: repo, mode: 'worktree' },
+      projectDir: repo,
+    });
+    if (r.status !== 'created') throw new Error(`not created: ${JSON.stringify(r)}`);
+    extra.push(r.sandbox.id);
+    expect(await rt.abox.checkAgent(HUMAN, r.sandbox.id, 'claude')).toMatchObject({
+      bypass: true,
+    });
+  }, 300_000);
 });

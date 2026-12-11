@@ -14,9 +14,9 @@ release. Nothing has been released yet.
   button in the app's terminal tab start Claude Code in a sandbox, by a human only (`startAgent` / `checkAgent`
   require the human context; the MCP server has no tool for it). Claude runs without permission prompts
   (bypass mode) only when the sandbox meets every condition: docker or podman with at least `container`
-  isolation, not privileged, no added capabilities or devices, no host control socket and no host Claude
-  configuration mounted; a copied workspace (or a read-only mount) and no extra writable mount; an allowlist that
-  covers `api.anthropic.com`; the token injected as an environment variable; a non-root user without sudo.
+  isolation, not privileged, no added capabilities or devices, no shared host namespace or `unconfined` profile,
+  no host control socket and no host Claude configuration mounted; a copied workspace (or a read-only mount) and
+  no other writable host directory; an allowlist without wildcards that covers `api.anthropic.com`; the token injected as an environment variable; a non-root user without sudo.
   Otherwise it starts in normal mode and one line says which condition failed (`--check` only tells, `--no-bypass`
   asks for normal mode; permission options among the claude arguments are refused, so bypass cannot be forced).
   abox sets the mode on Claude's command line and writes `~/.claude/settings.json` and `~/.claude.json` of the

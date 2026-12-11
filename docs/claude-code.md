@@ -187,17 +187,19 @@ policy.
 **When is bypass mode on?** Only when every condition holds. abox checks them from what it recorded
 when it created the sandbox and what the engine reports, never from anything inside the sandbox:
 
-| Condition     | Holds when                                                                                                                                                                                                                                                                                             |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `isolation`   | backend `docker` or `podman` (never `process`), isolation `container` or better; the engine reports the container as not privileged, without added capabilities or devices, and no engine or other host control socket (`*.sock`, `/run`, `/var/run`, Docker/containerd/Podman/CRI-O paths) is mounted |
-| `workspace`   | the workspace is a copy (`worktree`, `clone`, `copy`, `sync`, `empty`); `mount` only read-only; no extra writable host mount                                                                                                                                                                           |
-| `network`     | mode `allowlist`, no `*`, and the list covers `api.anthropic.com`; `open` or `none` turn bypass off                                                                                                                                                                                                    |
-| `credentials` | a secret is injected as an environment variable (the token), and neither `~/.claude` nor `~/.claude.json` of the host is mounted                                                                                                                                                                       |
-| `user`        | the sandbox user is not root and has no sudo                                                                                                                                                                                                                                                           |
+| Condition     | Holds when                                                                                                                                                                                                                                                                                                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `isolation`   | backend `docker` or `podman` (never `process`), isolation `container` or better; the engine reports the container as not privileged, without added capabilities or devices, sharing no host namespace, with no `unconfined` security profile, and no engine or other host control socket (`*.sock`, `/run`, `/var/run`, Docker/containerd/Podman/CRI-O paths) is mounted |
+| `workspace`   | the workspace is a copy (`worktree`, `clone`, `copy`, `sync`, `empty`); `mount` only read-only; no other writable host directory (template or engine)                                                                                                                                                                                                                    |
+| `network`     | mode `allowlist` without wildcards, and the list covers `api.anthropic.com`; `open` or `none` turn bypass off                                                                                                                                                                                                                                                            |
+| `credentials` | a secret is injected as an environment variable (the token), and neither `~/.claude` nor `~/.claude.json` of the host (nor a sibling such as `.claude.json.backup`) is mounted                                                                                                                                                                                           |
+| `user`        | the sandbox user is not root and has no sudo                                                                                                                                                                                                                                                                                                                             |
 
-Your own `--no-bypass` shows up as `requested`. There is no option to force bypass mode: abox
-refuses `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` and
-`--permission-mode` among the arguments for claude.
+Your own `--no-bypass` shows up as `requested`. `abox agent claude` has no option to force bypass
+mode: it refuses `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` and
+`--permission-mode` among the arguments for claude. That is a guard for this command, not a
+boundary: in `abox shell` you can start `claude` with any option yourself, and options such as
+`--allowedTools` pre-approve tools in normal mode too.
 
 **What abox does at the start.** It writes two files for the sandbox user and then runs
 `claude --permission-mode bypassPermissions` (or `default`):
@@ -207,18 +209,24 @@ refuses `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`
   starts without its warning dialog; in normal mode these keys are removed again. Everything else in
   the file stays.
 - `~/.claude.json`: `hasCompletedOnboarding: true`; in bypass mode also the workspace marked as
-  trusted, so the folder trust question does not come up. In normal mode Claude asks it.
+  trusted, so the folder trust question does not come up. In normal mode that mark is removed
+  again and Claude asks.
 
 The mode on the command line wins over settings files, also over a `.claude/settings.json` in the
-workspace, so a repository cannot switch bypass mode on. Every start is in the audit log
+workspace, so a repository cannot switch bypass mode on. **Normal mode after a bypass run in the
+same sandbox is not a fresh start:** what Claude wrote during the bypass run (allow rules, hooks,
+`env` in its settings, `.claude/settings.local.json` in the workspace) stays and can let actions
+through without asking. If you want prompts you can rely on, start normal mode in a new sandbox. Every start is in the audit log
 (`agent.start` with `bypass`, and `condition` and `reason` when it is off) and in the sandbox's
 activity timeline; the terminal itself is logged like `abox shell`.
 
 **The token.** It is in the sandbox as `CLAUDE_CODE_OAUTH_TOKEN`, so Claude, and any code that runs
 in the sandbox, can read it and use it as you (your subscription, your usage) until it expires
 (about a year) or you revoke it in your Claude account. The allowlist limits where it can be sent,
-but `api.anthropic.com` itself is on it. Use a token made for this, not the login of your own Claude
-Code, and revoke it when you no longer need it. To use an API key instead, store the key under the
+but the template's destinations are enough to carry it out: `api.anthropic.com` (for example with
+someone else's API key), GitHub (a push with someone else's credentials) and the npm registry (a
+publish). Use a token made for this, not the login of your own Claude Code, and revoke it when you
+no longer need it. To use an API key instead, store the key under the
 same name and map it in `config.yaml`:
 
 ```yaml

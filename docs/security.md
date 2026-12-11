@@ -373,15 +373,25 @@ its permission prompts only if the sandbox is isolated enough for that; see
   the container (privileged, added capabilities, devices, user). Nothing from inside the sandbox
   counts.
 - **Conditions** (all must hold): container backend (`docker`/`podman`, isolation `container` or
-  better), not privileged, no added capabilities or devices, no host control socket or Claude
-  configuration of the host mounted; workspace copied (`worktree`, `clone`, `copy`, `sync`,
-  `empty`) or mounted read-only, no extra writable mount; network `allowlist` covering
-  `api.anthropic.com`, without `*`; a token injected as an environment variable; a non-root user
-  without sudo.
-- **Bypass cannot be forced.** Permission options in the arguments for `claude` are refused. abox
-  sets the mode on the command line, which takes precedence over every settings file, including one
-  in the workspace. In normal mode abox removes the bypass keys from Claude's user settings and does
-  not mark the workspace as trusted.
+  better), not privileged, no added capabilities or devices, no host namespace (`pid`, `ipc`,
+  `uts`, `network`) shared, no `unconfined` security profile, no host control socket or Claude
+  configuration of the host (`.claude`, `.claude.json` and their siblings, in any case) mounted;
+  workspace copied (`worktree`, `clone`, `copy`, `sync`, `empty`) or mounted read-only, and no other
+  writable host directory, neither in the template nor in what the engine reports; network
+  `allowlist` covering `api.anthropic.com`, without any wildcard; a secret injected as an
+  environment variable (abox does not check that it is a Claude token); a non-root user without
+  sudo.
+- **Bypass cannot be forced through abox.** Permission options in the arguments for `claude` are
+  refused, and the renderer of the app can only name the agent and the sandbox. abox sets the mode
+  on the command line, which takes precedence over every settings file, including one in the
+  workspace. In normal mode abox removes the bypass keys from Claude's user settings and the trust
+  mark of the workspace. This guards `abox agent` and **Start Claude** only: a human in `abox shell`
+  can start `claude` with any option.
+- **Normal mode after bypass mode in the same sandbox is not trustworthy.** During a bypass run
+  Claude can write its own allow rules, hooks and environment into its settings (and
+  `.claude/settings.local.json` in the workspace); abox removes only the keys it set itself, so
+  those keep working in a later normal-mode start. The conditions of a sandbox do not change after
+  create, so this stays inside the same sandbox; for prompts you can rely on, use a new sandbox.
 - **What bypass mode still allows.** Inside the sandbox Claude runs any command without asking:
   it can change everything in the workspace, install packages from the allowed registries and use
   the allowed destinations. Review the result (`abox export`, the **Changes** tab) before you apply
@@ -389,8 +399,12 @@ its permission prompts only if the sandbox is isolated enough for that; see
   write (git filter drivers of your repository config still run on the host when you use it, see
   [known limitations](#isolation)); for the strongest separation use `copy` or `clone`.
 - **The token is readable inside the sandbox.** `inject: env` puts it into the environment of every
-  process there; output masking does not prevent code from sending it to an allowed destination,
-  and `api.anthropic.com` is one. Whoever has the token can use your Claude subscription until it
+  process there; output masking does not prevent code from sending it to an allowed destination.
+  The template's destinations suffice: `api.anthropic.com` (requests with another account's API
+  key, for example to its file storage), GitHub (a push with other credentials) and the npm
+  registry (a publish). The automated test also saw Claude Code contact `github.com` at start
+  (allowed) and `downloads.claude.ai` (denied) despite `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
+  and `DISABLE_AUTOUPDATER`. Whoever has the token can use your Claude subscription until it
   expires or you revoke it. Use a separate token from `claude setup-token` (or a separate API key),
   never the host's `~/.claude` login, and revoke it when in doubt. `inject: proxy` would keep it out
   of the sandbox but is not used: Claude Code needs the token in its environment to start.

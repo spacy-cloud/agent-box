@@ -213,6 +213,69 @@ describe('startAgent (Claude Code inside a sandbox)', () => {
     ).rejects.toMatchObject({ code: 'policy_denied' });
   });
 
+  it('normal mode after a bypass start takes the workspace trust back', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    const fake = fakeOf(env);
+    await a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 });
+    fake.ttyExits.at(-1)!(0);
+    await a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24, bypass: false });
+    expect(json(fake.sandboxFiles(id).get('/home/agent/.claude.json'))).toEqual({
+      hasCompletedOnboarding: true,
+      projects: { '/workspace': {} },
+    });
+    expect(json(fake.sandboxFiles(id).get('/home/agent/.claude/settings.json'))).toEqual({
+      permissions: {},
+    });
+  });
+
+  it('refuses to replace a state file it cannot read whole, and changes nothing', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    const fake = fakeOf(env);
+    const big = Buffer.from(`{"history":"${'x'.repeat(17 * 1024 * 1024)}"}`);
+    await fake.writeFile(id, '/home/agent/.claude.json', big);
+    await expect(
+      a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(fake.sandboxFiles(id).get('/home/agent/.claude.json')!.length).toBe(big.length);
+    expect(fake.sandboxFiles(id).has('/home/agent/.claude/settings.json')).toBe(false);
+    expect(fake.ttyCalls).toHaveLength(0);
+    expect((await audited(a, 'agent.start'))[0]).toMatchObject({ decision: 'error' });
+  });
+
+  it('audits a start whose terminal does not open as an error, not as started', async () => {
+    env = makeEnv();
+    await env.secrets.set!('claude-code-oauth-token', 'sk-ant-oat01-test-token-value');
+    abox = await openAbox(env, { fake: { capabilities: { tty: false }, effective: HARDENED } });
+    const id = await claudeBox(abox);
+    await expect(
+      abox.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 }),
+    ).rejects.toMatchObject({ code: 'unsupported' });
+    expect(await audited(abox, 'agent.start')).toEqual([
+      expect.objectContaining({ decision: 'error', bypass: true }),
+    ]);
+  });
+
+  it('takes bypass only as a boolean, and never returns the token', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    for (const bypass of ['false', 0, null]) {
+      await expect(
+        a.startAgent(HUMAN, id, {
+          agent: 'claude',
+          cols: 80,
+          rows: 24,
+          bypass: bypass as unknown as boolean,
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_input' });
+    }
+    const s = await a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 });
+    const { stream: _stream, ...rest } = s;
+    expect(JSON.stringify(rest)).not.toContain('sk-ant-oat01');
+    expect(JSON.stringify(await a.checkAgent(HUMAN, id, 'claude'))).not.toContain('sk-ant-oat01');
+  });
+
   it('needs a running sandbox', async () => {
     const a = await setup();
     const id = await claudeBox(a);
