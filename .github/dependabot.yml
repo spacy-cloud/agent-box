@@ -14,6 +14,11 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    ignore:
+      # The type definitions follow the oldest supported Node.js (engines: >=24, CI runs 24), so
+      # newer Node APIs do not type-check by accident. Raise together with engines and CI.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
     directory: /

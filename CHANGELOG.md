@@ -509,6 +509,12 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 ### Security
 
+- Dependencies: Electron 44.12.2 (GHSA-jr5w-w6x2-84p9, distrust of the compromised eMudhra intermediate
+  certificates); node-gyp 13.2 and a pnpm override that lifts electron-builder's `tar` 7 to `tar` 8.1
+  (GHSA-p96f-8xj2-g85p and further `tar` advisories, used when the build downloads and unpacks Electron and Node
+  headers). Remaining `pnpm audit` findings (minimatch 9/10 and glob 7 inside electron-builder's
+  `@electron/asar` and `@electron/universal`) have no fix compatible with those packages; they only match the
+  build's own file patterns.
 - Reads and listings of a stopped Docker sandbox use the sandbox user's permissions:
   `/etc/shadow`, links to it and files in root-only directories are refused instead of being read
   as root.
@@ -558,6 +564,9 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 ### Fixed
 
+- `reownArchive` (handing a directory to another numeric user) stalled on a symlink entry without target with
+  tar-stream 3.3, which reads such a target from the entry body; the entry is now ended and written with an empty
+  target, which extraction refuses as before.
 - Removing foreign objects refused the shared networks `abox-open` and `abox-egress` only when they existed:
   on an engine where they had not been created yet, the lookup ended in the "already gone" branch and the call
   reported success. They are now refused by name before the lookup (found by the Docker integration test on a fresh

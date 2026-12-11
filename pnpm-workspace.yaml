@@ -5,3 +5,8 @@ onlyBuiltDependencies:
   - esbuild
   - cpu-features
   - ssh2
+overrides:
+  # electron-builder (app-builder-lib, @electron/rebuild -> node-gyp 12) still asks for tar 7, which
+  # has open advisories (GHSA-p96f-8xj2-g85p and others) fixed only in tar 8. Its API is unchanged
+  # for the calls they make (extract/create); remove once electron-builder depends on tar 8.
+  'tar@<8.0.2': ^8.1.7
