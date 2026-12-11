@@ -103,6 +103,8 @@ export interface StoredEffective {
   caches?: { status: string; mounts: Array<{ key: string; name: string; path: string }> };
   /** Skills placed below `SKILLS_DIR` (from the template unless `requested`). */
   skills?: Array<{ name: string; source: string; contentHash: string; requested: boolean }>;
+  /** The sandbox user as the template defined it (absent for sandboxes created before it was recorded). */
+  user?: { name: string; uid: number; sudo: boolean };
 }
 
 /**

@@ -293,12 +293,14 @@ export interface ImageUse {
 
 export interface TtyOpened {
   sessionId: string;
-  kind: 'sandbox' | 'ssh';
+  kind: 'sandbox' | 'ssh' | 'agent';
   /** Short label for the tab / header, e.g. `abox@server.example.org:22`. */
   label: string;
   /** Initial size actually used. */
   cols: number;
   rows: number;
+  /** An agent terminal: whether it runs without permission prompts, and if not, which condition failed. */
+  agentMode?: { bypass: boolean; condition?: string; reason?: string };
 }
 
 // -- templates ----------------------------------------------------------------------------------------------------

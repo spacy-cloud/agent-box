@@ -7,9 +7,13 @@ import { call } from '../api';
 import { useApp } from '../context';
 import type { TtyDataEvent, TtyExitEvent } from '../../shared/constants';
 import type { IpcError } from '../../shared/ipc';
+import type { TtyOpened } from '../../shared/types';
 import { ErrorBox } from './ui';
 
-export type TerminalTarget = { kind: 'sandbox'; id: string } | { kind: 'ssh'; host: string };
+export type TerminalTarget =
+  | { kind: 'sandbox'; id: string }
+  | { kind: 'ssh'; host: string }
+  | { kind: 'agent'; agent: 'claude'; id: string; bypass?: boolean };
 
 export type TerminalState =
   | { kind: 'connecting' }
@@ -54,10 +58,14 @@ export function TerminalPane(props: {
   kindLabel: string;
   subtitle?: string;
   onState?(s: TerminalState): void;
+  /** The session is open (an agent terminal also says its permission mode). */
+  onOpened?(res: TtyOpened): void;
 }) {
   const { t } = useApp();
   const { target, visible = true, onState } = props;
   const targetKey = JSON.stringify(target);
+  const onOpenedRef = useRef(props.onOpened);
+  onOpenedRef.current = props.onOpened;
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -200,6 +208,7 @@ export function TerminalPane(props: {
           id = res.sessionId;
           sessionRef.current = id;
           update({ kind: 'open' });
+          onOpenedRef.current?.(res);
           for (const ev of buffered.splice(0)) if (ev.sessionId === id) handle(ev);
           if (visibleRef.current) term.focus();
           fitAndReport();

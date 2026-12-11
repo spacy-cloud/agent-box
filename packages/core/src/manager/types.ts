@@ -21,7 +21,9 @@ import type {
   TemplateSourceKind,
   WorkspaceMode,
   BackendStatus,
+  TtySession,
 } from '../types.js';
+import type { AgentKind, BypassDecision } from '../agents/claude.js';
 import type {
   ChangeBadge,
   ChangeFile,
@@ -602,6 +604,24 @@ export interface AttachOptions {
   /** Program to run instead of the default login shell. */
   argv?: string[];
 }
+
+/** `startAgent` options (issue #55). */
+export interface AgentStartOptions {
+  /** Which agent; today only `claude`. */
+  agent: AgentKind;
+  cols: number;
+  rows: number;
+  /** Extra arguments for the agent's program (the permission mode is set by abox and refused here). */
+  args?: string[];
+  /** `false` starts the agent in its normal mode with prompts even when bypass would be allowed. */
+  bypass?: boolean;
+}
+
+/** Whether the agent may run without permission prompts in a sandbox, and if not, which condition failed. */
+export type AgentCheckResult = { agent: AgentKind; sandboxId: string } & BypassDecision;
+
+/** A terminal running the agent, with the decision it was started with. */
+export type AgentSession = TtySession & AgentCheckResult;
 
 export interface SandboxLogsOptions {
   /** Last N lines. */

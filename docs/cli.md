@@ -574,6 +574,31 @@ Open an interactive shell in a sandbox
 | ----------------- | --------------------------------------------- |
 | `--cmd <program>` | run this program instead of the default shell |
 
+### `abox agent claude`
+
+`abox agent claude [options] [sandbox] [args...]`
+
+Start Claude Code in a sandbox terminal. It runs without permission prompts only when the sandbox
+meets every condition (container, copied workspace, allowlist with `api.anthropic.com`, token as an
+abox secret, non-root user); otherwise in normal mode, and one line says which condition failed. See
+[Claude inside a sandbox](claude-code.md#claude-inside-a-sandbox). Needs an interactive terminal
+(except `--check`); human only.
+
+| Argument  | Meaning                                                                    |
+| --------- | -------------------------------------------------------------------------- |
+| `sandbox` | sandbox id or name; without it a new sandbox is created from `claude-code` |
+| `args`    | arguments for `claude`, after `--` (permission options are refused)        |
+
+| Option                   | Meaning                                                                                                          |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `--no-bypass`            | normal mode with prompts even when bypass mode is allowed                                                        |
+| `--check`                | only say whether bypass mode would be on and why not; starts nothing (`--json`: `{bypass, condition?, reason?}`) |
+| `-w, --workspace <path>` | new sandbox: the project directory (default: an empty workspace)                                                 |
+| `--mode <mode>`          | new sandbox: how the workspace is delivered (default: the template's `worktree`)                                 |
+| `--template <name>`      | new sandbox: the template (default `claude-code`)                                                                |
+| `--name <name>`          | new sandbox: its name                                                                                            |
+| `-y, --yes`              | new sandbox: confirm the token secret and risky settings without asking                                          |
+
 ### `abox cp`
 
 `abox cp [options] <src> <dst>`

@@ -15,6 +15,7 @@ import { registerOps } from './commands/ops.js';
 import { registerPolicy } from './commands/policy.js';
 import { registerPort } from './commands/port.js';
 import { registerRun } from './commands/run.js';
+import { registerAgent } from './commands/agent.js';
 import { registerSandbox } from './commands/sandbox.js';
 import { registerSecret } from './commands/secret.js';
 import { registerSetup } from './commands/setup.js';
@@ -71,6 +72,7 @@ export function buildProgram(cli: Cli): Command {
   registerSkill(program, cli);
   registerSandbox(program, cli);
   registerRun(program, cli);
+  registerAgent(program, cli);
   registerData(program, cli);
   registerApply(program, cli);
   registerApprovals(program, cli);

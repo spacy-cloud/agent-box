@@ -1,0 +1,287 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Abox } from '../abox.js';
+import { A, EMPTY_WS, HUMAN, HUMAN_YES, created, fakeOf, makeEnv, openAbox } from './harness.js';
+import type { OpenOpts, TestEnv } from './harness.js';
+
+let env: TestEnv;
+let abox: Abox | undefined;
+
+/** What the Docker backend reports for a sandbox created with the default hardening. */
+const HARDENED = { privileged: false, capAdd: [], devices: [], user: '1000:1000', mounts: [] };
+
+async function setup(o: OpenOpts & { effective?: Record<string, unknown> } = {}): Promise<Abox> {
+  env = makeEnv();
+  await env.secrets.set!('claude-code-oauth-token', 'sk-ant-oat01-test-token-value');
+  const { effective, ...rest } = o;
+  abox = await openAbox(env, {
+    fake: { capabilities: { tty: true }, effective: effective ?? HARDENED },
+    ...rest,
+  });
+  return abox;
+}
+afterEach(() => {
+  abox?.close();
+  abox = undefined;
+  env.cleanup();
+});
+
+/** A sandbox from the built-in claude-code template (empty workspace: the fake has no git). */
+async function claudeBox(
+  a: Abox,
+  overrides: Parameters<Abox['createSandbox']>[1]['overrides'] = undefined,
+): Promise<string> {
+  return created(
+    await a.createSandbox(HUMAN_YES, {
+      template: 'claude-code',
+      workspace: EMPTY_WS,
+      ...(overrides ? { overrides } : {}),
+    }),
+  ).sandbox.id;
+}
+
+const json = (b: Buffer | undefined): Record<string, unknown> =>
+  JSON.parse(b!.toString('utf8')) as Record<string, unknown>;
+
+async function audited(a: Abox, action: string): Promise<Array<Record<string, unknown>>> {
+  const rows = await a.queryAudit(HUMAN, { action, order: 'asc', limit: 100 });
+  return rows.map((r) => ({ decision: r.decision, actor: r.actor, ...r.details }));
+}
+
+describe('startAgent (Claude Code inside a sandbox)', () => {
+  it('starts Claude in bypass mode when every condition holds, with the settings written by abox', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    const fake = fakeOf(env);
+
+    const s = await a.startAgent(HUMAN, id, { agent: 'claude', cols: 100, rows: 30, args: ['-c'] });
+    expect(s).toMatchObject({ agent: 'claude', sandboxId: id, bypass: true });
+    expect(fake.ttyCalls.at(-1)).toMatchObject({
+      id,
+      cols: 100,
+      rows: 30,
+      argv: ['claude', '--permission-mode', 'bypassPermissions', '-c'],
+    });
+    const files = fake.sandboxFiles(id);
+    expect(json(files.get('/home/agent/.claude/settings.json'))).toEqual({
+      permissions: { defaultMode: 'bypassPermissions', disableAutoMode: 'disable' },
+      skipDangerousModePermissionPrompt: true,
+    });
+    expect(json(files.get('/home/agent/.claude.json'))).toEqual({
+      hasCompletedOnboarding: true,
+      projects: { '/workspace': { hasTrustDialogAccepted: true } },
+    });
+    expect(await audited(a, 'agent.start')).toEqual([
+      { decision: 'allow', actor: 'human', agent: 'claude', bypass: true },
+    ]);
+    // the terminal itself is audited as usual, the token never appears
+    const attach = await audited(a, 'sandbox.attach');
+    expect(attach).toHaveLength(1);
+    expect(JSON.stringify(await a.queryAudit(HUMAN, { limit: 200 }))).not.toContain(
+      'sk-ant-oat01-test-token-value',
+    );
+    fake.ttyExits.at(-1)!(0);
+    await expect(s.wait()).resolves.toBe(0);
+  });
+
+  it('keeps what Claude stored in its files and only sets the keys abox owns', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    const fake = fakeOf(env);
+    await fake.writeFile(
+      id,
+      '/home/agent/.claude.json',
+      Buffer.from(JSON.stringify({ numStartups: 7, projects: { '/workspace': { history: [1] } } })),
+    );
+    await fake.writeFile(
+      id,
+      '/home/agent/.claude/settings.json',
+      Buffer.from(JSON.stringify({ model: 'opus', permissions: { allow: ['Bash(ls)'] } })),
+    );
+    await a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 });
+    const files = fake.sandboxFiles(id);
+    expect(json(files.get('/home/agent/.claude.json'))).toEqual({
+      numStartups: 7,
+      hasCompletedOnboarding: true,
+      projects: { '/workspace': { history: [1], hasTrustDialogAccepted: true } },
+    });
+    expect(json(files.get('/home/agent/.claude/settings.json'))).toMatchObject({
+      model: 'opus',
+      permissions: { allow: ['Bash(ls)'], defaultMode: 'bypassPermissions' },
+    });
+  });
+
+  it('starts in normal mode and says why when a condition fails, removing earlier bypass settings', async () => {
+    const a = await setup();
+    const id = await claudeBox(a, { network: { mode: 'open' } });
+    const fake = fakeOf(env);
+    await fake.writeFile(
+      id,
+      '/home/agent/.claude/settings.json',
+      Buffer.from(
+        JSON.stringify({
+          permissions: { defaultMode: 'bypassPermissions', disableAutoMode: 'disable' },
+          skipDangerousModePermissionPrompt: true,
+        }),
+      ),
+    );
+    expect(await a.checkAgent(HUMAN, id, 'claude')).toMatchObject({
+      bypass: false,
+      condition: 'network',
+    });
+    const s = await a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 });
+    expect(s).toMatchObject({
+      bypass: false,
+      condition: 'network',
+      reason: expect.stringMatching(/open/),
+    });
+    expect(fake.ttyCalls.at(-1)!.argv).toEqual(['claude', '--permission-mode', 'default']);
+    const files = fake.sandboxFiles(id);
+    expect(json(files.get('/home/agent/.claude/settings.json'))).toEqual({ permissions: {} });
+    // the trust question stays the human's
+    expect(json(files.get('/home/agent/.claude.json'))).toEqual({ hasCompletedOnboarding: true });
+    expect(await audited(a, 'agent.start')).toEqual([
+      {
+        decision: 'allow',
+        actor: 'human',
+        agent: 'claude',
+        bypass: false,
+        condition: 'network',
+        reason: expect.any(String),
+      },
+    ]);
+    // the activity timeline shows the start with the reason
+    const v = await a.activity(HUMAN, id);
+    expect(v.entries.find((e) => e.action === 'agent.start')).toMatchObject({
+      kind: 'exec',
+      summary: expect.stringContaining('normal mode'),
+      detail: { condition: 'network', reason: expect.stringMatching(/open/) },
+    });
+  });
+
+  it('reports a privileged-looking or unknown container configuration as an isolation failure', async () => {
+    const a = await setup({ effective: { capAdd: ['NET_ADMIN'], privileged: false } });
+    const id = await claudeBox(a);
+    expect(await a.checkAgent(HUMAN, id, 'claude')).toMatchObject({
+      bypass: false,
+      condition: 'isolation',
+      reason: expect.stringContaining('NET_ADMIN'),
+    });
+  });
+
+  it('honours --no-bypass', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    const s = await a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24, bypass: false });
+    expect(s).toMatchObject({ bypass: false, condition: 'requested' });
+    expect(fakeOf(env).ttyCalls.at(-1)!.argv).toEqual(['claude', '--permission-mode', 'default']);
+  });
+
+  it('refuses permission options in the arguments: bypass cannot be forced', async () => {
+    const a = await setup();
+    const id = await claudeBox(a, { network: { mode: 'open' } });
+    for (const arg of [
+      '--dangerously-skip-permissions',
+      '--permission-mode=bypassPermissions',
+      '--allow-dangerously-skip-permissions',
+    ]) {
+      await expect(
+        a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24, args: [arg] }),
+      ).rejects.toMatchObject({ code: 'invalid_input' });
+    }
+    expect(fakeOf(env).ttyCalls).toHaveLength(0);
+    await expect(
+      a.startAgent(HUMAN, id, { agent: 'codex' as 'claude', cols: 80, rows: 24 }),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  it('is human only: an agent can neither start nor check an agent', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    await expect(
+      a.startAgent(A, id, { agent: 'claude', cols: 80, rows: 24 }),
+    ).rejects.toMatchObject({ code: 'policy_denied' });
+    await expect(a.checkAgent(A, id, 'claude')).rejects.toMatchObject({ code: 'policy_denied' });
+    expect(fakeOf(env).ttyCalls).toHaveLength(0);
+    expect(fakeOf(env).sandboxFiles(id).has('/home/agent/.claude/settings.json')).toBe(false);
+    expect((await audited(a, 'agent.start_denied'))[0]).toMatchObject({ decision: 'deny' });
+  });
+
+  it('the default policy keeps the claude-code template away from agents', async () => {
+    const a = await setup({ bare: true });
+    await expect(
+      a.createSandbox({ contextId: 'default' }, { template: 'claude-code', workspace: EMPTY_WS }),
+    ).rejects.toMatchObject({ code: 'policy_denied' });
+  });
+
+  it('normal mode after a bypass start takes the workspace trust back', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    const fake = fakeOf(env);
+    await a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 });
+    fake.ttyExits.at(-1)!(0);
+    await a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24, bypass: false });
+    expect(json(fake.sandboxFiles(id).get('/home/agent/.claude.json'))).toEqual({
+      hasCompletedOnboarding: true,
+      projects: { '/workspace': {} },
+    });
+    expect(json(fake.sandboxFiles(id).get('/home/agent/.claude/settings.json'))).toEqual({
+      permissions: {},
+    });
+  });
+
+  it('refuses to replace a state file it cannot read whole, and changes nothing', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    const fake = fakeOf(env);
+    const big = Buffer.from(`{"history":"${'x'.repeat(17 * 1024 * 1024)}"}`);
+    await fake.writeFile(id, '/home/agent/.claude.json', big);
+    await expect(
+      a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(fake.sandboxFiles(id).get('/home/agent/.claude.json')!.length).toBe(big.length);
+    expect(fake.sandboxFiles(id).has('/home/agent/.claude/settings.json')).toBe(false);
+    expect(fake.ttyCalls).toHaveLength(0);
+    expect((await audited(a, 'agent.start'))[0]).toMatchObject({ decision: 'error' });
+  });
+
+  it('audits a start whose terminal does not open as an error, not as started', async () => {
+    env = makeEnv();
+    await env.secrets.set!('claude-code-oauth-token', 'sk-ant-oat01-test-token-value');
+    abox = await openAbox(env, { fake: { capabilities: { tty: false }, effective: HARDENED } });
+    const id = await claudeBox(abox);
+    await expect(
+      abox.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 }),
+    ).rejects.toMatchObject({ code: 'unsupported' });
+    expect(await audited(abox, 'agent.start')).toEqual([
+      expect.objectContaining({ decision: 'error', bypass: true }),
+    ]);
+  });
+
+  it('takes bypass only as a boolean, and never returns the token', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    for (const bypass of ['false', 0, null]) {
+      await expect(
+        a.startAgent(HUMAN, id, {
+          agent: 'claude',
+          cols: 80,
+          rows: 24,
+          bypass: bypass as unknown as boolean,
+        }),
+      ).rejects.toMatchObject({ code: 'invalid_input' });
+    }
+    const s = await a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 });
+    const { stream: _stream, ...rest } = s;
+    expect(JSON.stringify(rest)).not.toContain('sk-ant-oat01');
+    expect(JSON.stringify(await a.checkAgent(HUMAN, id, 'claude'))).not.toContain('sk-ant-oat01');
+  });
+
+  it('needs a running sandbox', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    await a.stopSandbox(HUMAN, id);
+    await expect(
+      a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+  });
+});

@@ -21,6 +21,7 @@ describe('basics', () => {
       'create',
       'exec',
       'shell',
+      'agent',
       'cp',
       'approvals',
       'policy',

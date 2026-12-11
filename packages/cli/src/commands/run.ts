@@ -1,7 +1,7 @@
 import { posix as posixPath, basename, join as joinPath } from 'node:path';
 import { stat } from 'node:fs/promises';
 import type { Command } from 'commander';
-import { AboxError, type Abox, type Caller, type ExecParams } from '@abox/core';
+import { AboxError, type Abox, type Caller, type ExecParams, type TtySession } from '@abox/core';
 import type { Cli } from '../cli.js';
 import { CliError, CliExit } from '../errors.js';
 import { formatDuration, formatTime, renderTable } from '../format.js';
@@ -11,6 +11,53 @@ import { collect, durationMs, invalid, parseEnvPairs, positiveInt } from '../par
 
 const HUMAN_MAX_OUTPUT = 16 * 1024 * 1024;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** The terminal `abox shell` and `abox agent` need: interactive stdin and stdout. */
+export function requireTerminal(cli: Cli, command: string): void {
+  const stdin = cli.io.stdin;
+  const stdout = cli.io.stdout;
+  if (!stdin.isTTY || !stdout.isTTY || !stdin.setRawMode) {
+    throw invalid(
+      `"${command}" needs an interactive terminal`,
+      'Use "abox exec <id> -- <command>" in scripts.',
+    );
+  }
+}
+
+/** Connects a sandbox terminal to this process's terminal (raw mode, resize) until it ends; returns the exit code. */
+export async function runTerminal(cli: Cli, session: TtySession): Promise<number> {
+  const stdin = cli.io.stdin;
+  const stdout = cli.io.stdout;
+  const onData = (d: Buffer | string): void => {
+    session.stream.write(d);
+  };
+  const onResize = (): void => {
+    void session.resize(stdout.columns || 80, stdout.rows || 24).catch(() => undefined);
+  };
+  const restore = (): void => {
+    try {
+      stdin.setRawMode?.(false);
+    } catch {
+      /* ignore */
+    }
+  };
+  process.once('exit', restore);
+  stdin.setRawMode?.(true);
+  stdin.resume();
+  stdin.on('data', onData);
+  stdout.on?.('resize', onResize);
+  session.stream.on('data', (d: Buffer | string) => stdout.write(d));
+  try {
+    return await session.wait();
+  } finally {
+    stdin.off('data', onData);
+    stdout.off?.('resize', onResize);
+    restore();
+    process.off('exit', restore);
+    stdin.pause();
+    await session.close().catch(() => undefined);
+  }
+}
 
 export function registerRun(program: Command, cli: Cli): void {
   program
@@ -89,14 +136,8 @@ export function registerRun(program: Command, cli: Cli): void {
     .argument('<id>', 'sandbox id or name')
     .option('--cmd <program>', 'run this program instead of the default shell')
     .action(async (ref: string, o: { cmd?: string }) => {
-      const stdin = cli.io.stdin;
+      requireTerminal(cli, 'abox shell');
       const stdout = cli.io.stdout;
-      if (!stdin.isTTY || !stdout.isTTY || !stdin.setRawMode) {
-        throw invalid(
-          '"abox shell" needs an interactive terminal',
-          'Use "abox exec <id> -- <command>" in scripts.',
-        );
-      }
       const id = await resolveSandboxId(cli, ref);
       const rt = await cli.rt();
       // The manager checks state, backend support and the human-only rule, and audits open and close.
@@ -105,36 +146,7 @@ export function registerRun(program: Command, cli: Cli): void {
         rows: stdout.rows || 24,
         ...(o.cmd ? { argv: [o.cmd] } : {}),
       });
-      const onData = (d: Buffer | string): void => {
-        session.stream.write(d);
-      };
-      const onResize = (): void => {
-        void session.resize(stdout.columns || 80, stdout.rows || 24).catch(() => undefined);
-      };
-      const restore = (): void => {
-        try {
-          stdin.setRawMode?.(false);
-        } catch {
-          /* ignore */
-        }
-      };
-      process.once('exit', restore);
-      stdin.setRawMode(true);
-      stdin.resume();
-      stdin.on('data', onData);
-      stdout.on?.('resize', onResize);
-      session.stream.on('data', (d: Buffer | string) => stdout.write(d));
-      let code: number;
-      try {
-        code = await session.wait();
-      } finally {
-        stdin.off('data', onData);
-        stdout.off?.('resize', onResize);
-        restore();
-        process.off('exit', restore);
-        stdin.pause();
-        await session.close().catch(() => undefined);
-      }
+      const code = await runTerminal(cli, session);
       if (code !== 0) throw new CliExit(code);
     });
 

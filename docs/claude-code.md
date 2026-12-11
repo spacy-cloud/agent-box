@@ -1,8 +1,8 @@
 # Claude Code and other agents
 
 abox is useful to an agent only if the agent knows _when_ to use a sandbox. This page covers the
-three ways to connect Claude Code (plain MCP, the `agent-kit` plugin, rule snippets) and how to
-wire up other agents.
+three ways to connect Claude Code (plain MCP, the `agent-kit` plugin, rule snippets), how to run
+Claude Code itself inside a sandbox, and how to wire up other agents.
 
 Whatever you use, the limits come from abox, not from instructions: the agent acts as a policy
 context and cannot change the policy or approve its own requests (see [MCP](mcp.md)).
@@ -154,6 +154,87 @@ Run unknown or untrusted code only in an abox sandbox, never directly on the hos
 5. `sandbox_export` with format `diff`; give the diff to the human for review.
 6. `sandbox_delete` the sandbox at the end.
 ```
+
+## Claude inside a sandbox
+
+The other sections let Claude on your machine _use_ sandboxes. Here Claude Code itself runs inside
+one, and abox decides whether it may work without permission prompts (Claude's bypass mode). You
+start it; an agent cannot (the MCP server has no tool for it, and `startAgent` is human only).
+
+**Once:**
+
+```bash
+claude setup-token                          # on your machine: prints a long-lived token for your subscription
+abox secret set claude-code-oauth-token     # paste it; it goes into your keyring
+```
+
+**Each time:**
+
+```bash
+abox agent claude -w .                      # new sandbox from the claude-code template, worktree of this repo
+abox agent claude my-sandbox                # an existing, running sandbox
+abox agent claude my-sandbox -- -c          # arguments for claude after "--" (here: continue the last session)
+abox agent claude my-sandbox --check        # only say whether bypass mode would be on, and why not
+abox agent claude my-sandbox --no-bypass    # normal mode with prompts even if bypass is allowed
+```
+
+In the app: the sandbox's **Terminal** tab has a **Start Claude** button. Before Claude starts,
+both print one line: bypass mode on, or normal mode and the condition that failed. The
+`claude-code` template contains Node.js 24, git and Claude Code (the npm package, current at image
+build; rebuild the template for a newer version) and is not offered to agents by the built-in
+policy.
+
+**When is bypass mode on?** Only when every condition holds. abox checks them from what it recorded
+when it created the sandbox and what the engine reports, never from anything inside the sandbox:
+
+| Condition     | Holds when                                                                                                                                                                                                                                                                                                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `isolation`   | backend `docker` or `podman` (never `process`), isolation `container` or better; the engine reports the container as not privileged, without added capabilities or devices, sharing no host namespace, with no `unconfined` security profile, and no engine or other host control socket (`*.sock`, `/run`, `/var/run`, Docker/containerd/Podman/CRI-O paths) is mounted |
+| `workspace`   | the workspace is a copy (`worktree`, `clone`, `copy`, `sync`, `empty`); `mount` only read-only; no other writable host directory (template or engine)                                                                                                                                                                                                                    |
+| `network`     | mode `allowlist` without wildcards, and the list covers `api.anthropic.com`; `open` or `none` turn bypass off                                                                                                                                                                                                                                                            |
+| `credentials` | a secret is injected as an environment variable (the token), and neither `~/.claude` nor `~/.claude.json` of the host (nor a sibling such as `.claude.json.backup`) is mounted                                                                                                                                                                                           |
+| `user`        | the sandbox user is not root and has no sudo                                                                                                                                                                                                                                                                                                                             |
+
+Your own `--no-bypass` shows up as `requested`. `abox agent claude` has no option to force bypass
+mode: it refuses `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` and
+`--permission-mode` among the arguments for claude. That is a guard for this command, not a
+boundary: in `abox shell` you can start `claude` with any option yourself, and options such as
+`--allowedTools` pre-approve tools in normal mode too.
+
+**What abox does at the start.** It writes two files for the sandbox user and then runs
+`claude --permission-mode bypassPermissions` (or `default`):
+
+- `~/.claude/settings.json`: in bypass mode `permissions.defaultMode: bypassPermissions`,
+  `permissions.disableAutoMode: disable` and `skipDangerousModePermissionPrompt: true`, so Claude
+  starts without its warning dialog; in normal mode these keys are removed again. Everything else in
+  the file stays.
+- `~/.claude.json`: `hasCompletedOnboarding: true`; in bypass mode also the workspace marked as
+  trusted, so the folder trust question does not come up. In normal mode that mark is removed
+  again and Claude asks.
+
+The mode on the command line wins over settings files, also over a `.claude/settings.json` in the
+workspace, so a repository cannot switch bypass mode on. **Normal mode after a bypass run in the
+same sandbox is not a fresh start:** what Claude wrote during the bypass run (allow rules, hooks,
+`env` in its settings, `.claude/settings.local.json` in the workspace) stays and can let actions
+through without asking. If you want prompts you can rely on, start normal mode in a new sandbox. Every start is in the audit log
+(`agent.start` with `bypass`, and `condition` and `reason` when it is off) and in the sandbox's
+activity timeline; the terminal itself is logged like `abox shell`.
+
+**The token.** It is in the sandbox as `CLAUDE_CODE_OAUTH_TOKEN`, so Claude, and any code that runs
+in the sandbox, can read it and use it as you (your subscription, your usage) until it expires
+(about a year) or you revoke it in your Claude account. The allowlist limits where it can be sent,
+but the template's destinations are enough to carry it out: `api.anthropic.com` (for example with
+someone else's API key), GitHub (a push with someone else's credentials) and the npm registry (a
+publish). Use a token made for this, not the login of your own Claude Code, and revoke it when you
+no longer need it. To use an API key instead, store the key under the
+same name and map it in `config.yaml`:
+
+```yaml
+secrets:
+  claude-code-oauth-token: { env: ANTHROPIC_API_KEY }
+```
+
+More on the conditions and what they do not cover: [security](security.md#claude-code-inside-a-sandbox).
 
 ## Other agents
 

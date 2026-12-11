@@ -738,6 +738,7 @@ export async function createSandbox(
     requestHash,
     effectiveRequestHash,
     creator: I.creatorStamp(),
+    user: { name: template.user.name, uid: template.user.uid, sudo: template.user.sudo },
     ...(skillPolicy.length > 0
       ? {
           skills: skillPolicy.map((x) => ({

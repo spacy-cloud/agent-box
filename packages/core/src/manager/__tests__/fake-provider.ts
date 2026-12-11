@@ -49,6 +49,8 @@ export interface FakeSnapshot {
 
 export interface FakeOptions {
   kind?: SandboxProvider['kind'];
+  /** Extra fields of `effective` as the backend reports them (privileged, capAdd, mounts, user, ...). */
+  effective?: Record<string, unknown>;
   capabilities?: Partial<ProviderCapabilities>;
   updateNetwork?: boolean;
   /** Called for every exec; return a partial result. */
@@ -578,6 +580,11 @@ export class FakeProvider implements SandboxProvider {
     });
   }
 
+  /** The files a sandbox holds (tests read what the manager wrote). */
+  sandboxFiles(id: SandboxId): ReadonlyMap<string, Buffer> {
+    return this.get(id).files;
+  }
+
   writeFile(id: SandboxId, path: string, data: Buffer): Promise<void> {
     this.get(id).files.set(path, Buffer.from(data));
     return Promise.resolve();
@@ -616,7 +623,7 @@ export class FakeProvider implements SandboxProvider {
       expiresAt: s.expiresAt,
       labels: { ...s.labels },
       backendRef: `fake:${s.id}`,
-      effective: { fake: true, network: s.network.mode, nonRoot: true },
+      effective: { fake: true, network: s.network.mode, nonRoot: true, ...this.opts.effective },
     };
   }
 

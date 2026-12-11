@@ -38,6 +38,7 @@ import {
   shortId,
 } from '../../shared/format';
 import { ExtendDialog } from './Sandboxes';
+import type { TtyOpened } from '../../shared/types';
 
 const TABS = [
   'overview',
@@ -364,6 +365,9 @@ function OverviewTab(props: {
 
 function TerminalTab(props: { id: string; name: string; state: string; owner: string }) {
   const { t } = useApp();
+  // Which program the terminal runs: the sandbox shell, or Claude Code started by abox (issue #55).
+  const [run, setRun] = useState<'shell' | 'claude'>('shell');
+  const [mode, setMode] = useState<TtyOpened['agentMode']>(undefined);
   if (props.state !== 'running') {
     return (
       <EmptyState
@@ -380,12 +384,60 @@ function TerminalTab(props: { id: string; name: string; state: string; owner: st
           {t('detail.terminal.takeover', { owner: safeInline(props.owner, 80) })}
         </Banner>
       ) : null}
-      <TerminalPane
-        target={{ kind: 'sandbox', id: props.id }}
-        kindLabel={t('terminal.kind.sandbox')}
-        title={safeInline(props.name, 80)}
-        subtitle={safeInline(props.id, 80)}
-      />
+      <div className="actions">
+        <button
+          type="button"
+          className={run === 'claude' ? '' : 'primary'}
+          aria-pressed={run === 'shell'}
+          onClick={() => {
+            setRun('shell');
+            setMode(undefined);
+          }}
+        >
+          {t('detail.terminal.shell')}
+        </button>
+        <button
+          type="button"
+          className={run === 'claude' ? 'primary' : ''}
+          aria-pressed={run === 'claude'}
+          onClick={() => {
+            setMode(undefined);
+            setRun('claude');
+          }}
+        >
+          {t('detail.terminal.startClaude')}
+        </button>
+      </div>
+      {run === 'claude' && mode ? (
+        mode.bypass ? (
+          <Banner tone="warn">{t('detail.terminal.claudeBypass')}</Banner>
+        ) : (
+          <Banner tone="info">
+            {t('detail.terminal.claudeNormal', {
+              condition: safeInline(mode.condition ?? '', 40),
+              reason: safeInline(mode.reason ?? '', 300),
+            })}
+          </Banner>
+        )
+      ) : null}
+      {run === 'claude' ? (
+        <TerminalPane
+          key="claude"
+          target={{ kind: 'agent', agent: 'claude', id: props.id }}
+          kindLabel={t('terminal.kind.claude')}
+          title={safeInline(props.name, 80)}
+          subtitle={safeInline(props.id, 80)}
+          onOpened={(res) => setMode(res.agentMode)}
+        />
+      ) : (
+        <TerminalPane
+          key="shell"
+          target={{ kind: 'sandbox', id: props.id }}
+          kindLabel={t('terminal.kind.sandbox')}
+          title={safeInline(props.name, 80)}
+          subtitle={safeInline(props.id, 80)}
+        />
+      )}
     </>
   );
 }

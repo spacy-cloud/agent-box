@@ -19,6 +19,8 @@ export const NETWORK_PRESETS: Readonly<Record<string, readonly string[]>> = {
   go: ['proxy.golang.org', 'sum.golang.org'],
   pub: ['pub.dev'],
   packagist: ['packagist.org', 'repo.packagist.org'],
+  // Claude Code with CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 (no telemetry, no update checks)
+  anthropic: ['api.anthropic.com'],
 };
 
 export function isNetworkPreset(name: string): boolean {

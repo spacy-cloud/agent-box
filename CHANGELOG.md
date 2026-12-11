@@ -10,6 +10,23 @@ release. Nothing has been released yet.
 
 ### Added
 
+- Claude Code inside a sandbox (#55): `abox agent claude [<sandbox>] [-- <claude args>]` and a **Start Claude**
+  button in the app's terminal tab start Claude Code in a sandbox, by a human only (`startAgent` / `checkAgent`
+  require the human context; the MCP server has no tool for it). Claude runs without permission prompts
+  (bypass mode) only when the sandbox meets every condition: docker or podman with at least `container`
+  isolation, not privileged, no added capabilities or devices, no shared host namespace or `unconfined` profile,
+  no host control socket and no host Claude configuration mounted; a copied workspace (or a read-only mount) and
+  no other writable host directory; an allowlist without wildcards that covers `api.anthropic.com`; the token injected as an environment variable; a non-root user without sudo.
+  Otherwise it starts in normal mode and one line says which condition failed (`--check` only tells, `--no-bypass`
+  asks for normal mode; permission options among the claude arguments are refused, so bypass cannot be forced).
+  abox sets the mode on Claude's command line and writes `~/.claude/settings.json` and `~/.claude.json` of the
+  sandbox user (no warning, onboarding or trust dialogs in bypass mode; the bypass keys removed and no workspace
+  trust in normal mode). New built-in template `claude-code` (Node.js 24, git, Claude Code; allowlist with the new
+  network preset `anthropic`, npm and GitHub; the token from `claude setup-token` as the secret
+  `claude-code-oauth-token`), not offered to agents by the built-in policy. Each start is audited (`agent.start`
+  with `bypass`, `condition`, `reason`) and shown in the activity timeline. The sandbox user is now recorded at
+  create; sandboxes created before cannot start Claude. Docs: [Claude inside a sandbox](docs/claude-code.md),
+  conditions and the token's residual risk in [security](docs/security.md).
 - Skill catalog: skills are folders with a `SKILL.md` (the Claude Code / Agent Skills format: front matter with
   `name` and `description`, Markdown instructions, optional `scripts/`, `references/`), looked up like templates
   (the project's `.sandbox/skills/<name>/` over `~/.config/abox/skills/<name>/` over the built-in ones) and
