@@ -6,6 +6,7 @@ import { AboxError, type Caller, type ConfirmationRequired } from '@abox/core';
 import { openAbox, type AboxRuntime, type OpenAboxOptions } from '@abox/runtime';
 import { CliError, CliExit, describeError, type ErrorBody } from './errors.js';
 import { safe } from './format.js';
+import { secretInput } from './secret-input.js';
 
 export interface OutStream {
   write(chunk: string | Uint8Array): unknown;
@@ -252,23 +253,24 @@ export class Cli {
   readSecret(prompt: string): Promise<string> {
     const stdin = this.io.stdin;
     if (stdin.isTTY && stdin.setRawMode) {
+      // Bracketed paste lets the reader tell a pasted line break from the Enter key.
+      const paste = this.io.stderr.isTTY === true;
       this.err(prompt);
+      if (paste) this.err('\u001b[?2004h');
       return new Promise((resolve, reject) => {
-        let value = '';
+        const input = secretInput();
         const finish = (fn: () => void): void => {
           stdin.off('data', onData);
           stdin.setRawMode?.(false);
           stdin.pause();
+          if (paste) this.err('\u001b[?2004l');
           this.err('\n');
           fn();
         };
         const onData = (chunk: Buffer | string): void => {
-          for (const ch of chunk.toString()) {
-            if (ch === '\r' || ch === '\n' || ch === '\u0004') return finish(() => resolve(value));
-            if (ch === '\u0003') return finish(() => reject(new CliExit(130)));
-            if (ch === '\u007f' || ch === '\b') value = value.slice(0, -1);
-            else if (ch >= ' ') value += ch;
-          }
+          const step = input.feed(chunk.toString());
+          if (step === 'done') finish(() => resolve(input.value()));
+          else if (step === 'cancel') finish(() => reject(new CliExit(130)));
         };
         stdin.setRawMode?.(true);
         stdin.resume();
