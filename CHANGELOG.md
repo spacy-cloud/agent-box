@@ -590,6 +590,9 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 - `config.yaml` refused `secrets.<ref>.env`, the documented way to give a secret another environment variable (for
   example an API key as `ANTHROPIC_API_KEY` for the `claude-code` template); the injection code already supported it.
+- App: the whole window could be scrolled on long pages (noticed after the shortcuts dialog): the screen-reader
+  table captions are positioned absolutely and hung off the document instead of the content area. `.content` now
+  contains them, and the window itself no longer scrolls.
 - `abox secret set` at the hidden prompt stopped at the first line break, so a token pasted over two lines (as
   `claude setup-token` prints it) was stored cut off and rejected with 401. A line break inside a paste now joins
   the lines (bracketed paste, or more text after the break in the same chunk), escape sequences such as arrow keys
