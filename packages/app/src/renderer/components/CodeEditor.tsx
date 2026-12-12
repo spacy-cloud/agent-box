@@ -28,7 +28,7 @@ export interface EditorIssue {
 
 // Colours come from the app's CSS variables (light and dark, WCAG AA against the editor background).
 const highlight = HighlightStyle.define([
-  { tag: [tags.propertyName, tags.definitionKeyword], color: 'var(--accent)' },
+  { tag: [tags.propertyName, tags.definitionKeyword], color: 'var(--mark-text)' },
   { tag: [tags.string, tags.content], color: 'var(--text)' },
   { tag: [tags.number, tags.bool, tags.null, tags.atom], color: 'var(--warn-fg)' },
   { tag: [tags.comment, tags.lineComment], color: 'var(--muted)', fontStyle: 'italic' },
@@ -40,7 +40,7 @@ const theme = EditorView.theme({
   '&': { backgroundColor: 'var(--surface)', color: 'var(--text)', height: '100%' },
   '.cm-content': { fontFamily: 'var(--mono)', fontSize: '13px', caretColor: 'var(--text)' },
   '.cm-gutters': {
-    backgroundColor: 'var(--surface-2)',
+    backgroundColor: 'var(--bg)',
     color: 'var(--muted)',
     borderRight: '1px solid var(--border)',
   },
@@ -48,7 +48,7 @@ const theme = EditorView.theme({
   '.cm-activeLineGutter': { backgroundColor: 'var(--surface-2)', color: 'var(--text)' },
   '&.cm-focused': { outline: '2px solid var(--focus)' },
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': {
-    backgroundColor: 'var(--info-bg) !important',
+    backgroundColor: 'var(--select-bg) !important',
   },
   '.cm-scroller': { overflow: 'auto' },
 });

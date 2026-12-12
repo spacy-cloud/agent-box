@@ -151,7 +151,7 @@ function createWindow(): void {
     show: false,
     title: 'abox',
     icon: windowIcon(),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#14171c' : '#f6f7f9',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#15171a' : '#f7f8f6',
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true,

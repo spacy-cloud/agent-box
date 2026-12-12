@@ -1,71 +1,93 @@
-/* abox GUI. Colour tokens follow the system theme; text/background pairs are chosen for WCAG AA contrast. */
+/* abox GUI in the look of the spacy.cloud style framework ("Datenblatt": paper and ink, hairlines instead of
+   shadows, square corners, mono labels in capitals, one violet marker).
+   Source of the values: tokens/tokens.json of git.spacy.cloud/spacycloud/devops/style-framework (staging,
+   4b2c999). Only the token values are taken over, not the framework's CSS: the app keeps its own layout and
+   components. Every colour pair here is one the framework checks for WCAG AA in light and dark; new pairs are
+   checked by the axe runs of the GUI tests. Light and dark follow the system through light-dark(). */
 :root {
   color-scheme: light dark;
-  --bg: #f4f6f8;
-  --surface: #ffffff;
-  --surface-2: #eef1f4;
-  --text: #1b1f24;
-  --muted: #475360;
-  --border: #b8c1cb;
-  --accent: #0b5cad;
-  --accent-text: #ffffff;
-  --focus: #0b5cad;
-  --ok-bg: #d8f0e1;
-  --ok-fg: #14532d;
-  --warn-bg: #fdecc8;
-  --warn-fg: #6b3a00;
-  --danger-bg: #fbdcd8;
-  --danger-fg: #8a1c12;
-  --strong-bg: #b42318;
-  --strong-fg: #ffffff;
-  --meter-warn: #c77700;
-  --info-bg: #dbe9f9;
-  --info-fg: #0a3f78;
-  --neutral-bg: #e3e8ed;
-  --neutral-fg: #28313a;
-  --add-bg: #d4f0dc;
-  --del-bg: #fbd9d5;
-  --scrim: rgb(0 0 0 / 0.5);
-  --shadow: 0 4px 14px rgb(0 0 0 / 0.25);
-  /* Terminals are dark in both themes (a terminal is a terminal); the same tokens feed the xterm theme. */
-  --term-bg: #0d1117;
-  --term-fg: #e6edf3;
-  --term-select: #264f78;
-  --term-head: #3b4651;
+
+  /* framework tokens (names as in the framework, values from tokens.json) */
+  --sc-paper: light-dark(#f7f8f6, #15171a);
+  --sc-panel: light-dark(#ffffff, #1b1e21);
+  --sc-ink: light-dark(#111315, #eceeec);
+  --sc-muted: light-dark(#5a5f63, #a2a8ab);
+  --sc-rule: light-dark(#111315, #eceeec);
+  --sc-hair: light-dark(#cfd2ce, #33373b);
+  --sc-mark: #9465be;
+  --sc-mark-strong: #7e4fa8;
+  --sc-mark-ink: #ffffff;
+  --sc-mark-text: light-dark(#7e4fa8, #b58fd8);
+  --sc-ok: light-dark(#1d7a46, #4cc283);
+  --sc-warn: light-dark(#b27c00, #e0a83a);
+  --sc-warn-text: light-dark(#8a5a00, #e0a83a);
+  --sc-down: light-dark(#c0362c, #ef6b5f);
+  --sc-none: light-dark(#d9dcd8, #2c3034);
+  --sc-mark-wash: color-mix(in srgb, var(--sc-mark) 8%, transparent);
+  --sc-font-display: 'Archivo', 'Arial Narrow', system-ui, sans-serif;
+  --sc-font-body: 'IBM Plex Sans', system-ui, sans-serif;
+  --sc-font-mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  --sc-size-2xs: 11px;
+  --sc-size-xs: 12px;
+  --sc-size-sm: 13px;
+  --sc-track-display: -0.02em;
+  --sc-track-label: 0.06em;
+  --sc-track-head: 0.08em;
+  --sc-rule-heavy: 3px;
+  --sc-rule-control: 1.5px;
+  --sc-rule-thin: 1px;
+  --sc-focus-width: 2px;
+  --sc-focus-offset: 3px;
+  --sc-radius: 0;
+
+  /* the app's own names, mapped onto the framework */
+  --bg: var(--sc-paper);
+  --surface: var(--sc-panel);
+  /* a quiet fill for headers of hunks and pressed toggles; the framework's "no data" grey */
+  --surface-2: var(--sc-none);
+  --text: var(--sc-ink);
+  --muted: var(--sc-muted);
+  /* decorative lines between rows and around boxes */
+  --border: var(--sc-hair);
+  /* edges of controls: need 3:1 against the background, a hairline does not have that */
+  --control-border: var(--sc-muted);
+  --accent: var(--sc-mark-strong);
+  --accent-text: var(--sc-mark-ink);
+  --mark: var(--sc-mark);
+  --mark-text: var(--sc-mark-text);
+  --focus: var(--sc-ink);
+  --ok-fg: var(--sc-ok);
+  --warn-fg: var(--sc-warn-text);
+  --danger-fg: var(--sc-down);
+  --info-fg: var(--sc-mark-text);
+  /* tinted rows and diff lines: a wash of the status colour, text stays ink */
+  --ok-bg: color-mix(in srgb, var(--sc-ok) 14%, transparent);
+  /* light enough that small status text (warn, down) on it keeps 4.5:1 */
+  --warn-bg: color-mix(in srgb, var(--sc-warn) 8%, transparent);
+  --danger-bg: color-mix(in srgb, var(--sc-down) 6%, transparent);
+  /* selected text in the editor: a stronger wash of the marker, the text on it stays ink */
+  --select-bg: color-mix(in srgb, var(--sc-mark) 30%, transparent);
+  /* diff lines carry ink only, so they can be a little stronger */
+  --add-bg: var(--ok-bg);
+  --del-bg: color-mix(in srgb, var(--sc-down) 12%, transparent);
+  --strong-bg: var(--sc-down);
+  --strong-fg: var(--sc-paper);
+  --meter-warn: var(--sc-warn);
+  /* the framework darkens the page behind a dialog with ink; in dark mode ink is light, so the dark value of the
+     page is used there instead (a scrim must not brighten) */
+  --scrim: light-dark(color-mix(in srgb, #111315 45%, transparent), rgb(0 0 0 / 0.6));
+  /* Terminals are dark in both themes (a terminal is a terminal): the framework's dark paper, ink and panel.
+     The same tokens feed the xterm theme, so they are plain values. */
+  --term-bg: #15171a;
+  --term-fg: #eceeec;
+  --term-select: #7e4fa8;
+  --term-head: #33373b;
   --term-head-fg: #ffffff;
-  --radius: 6px;
-  --radius-lg: 10px;
-  --font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
-  --mono: ui-monospace, 'JetBrains Mono', 'DejaVu Sans Mono', Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #14171c;
-    --surface: #1c2128;
-    --surface-2: #242b34;
-    --text: #e6e9ed;
-    --muted: #aab4bf;
-    --border: #46515d;
-    --accent: #6cb2ff;
-    --accent-text: #08213d;
-    --focus: #8cc4ff;
-    --ok-bg: #173826;
-    --ok-fg: #9be6b8;
-    --warn-bg: #44300a;
-    --warn-fg: #f5c777;
-    --danger-bg: #4a1d19;
-    --danger-fg: #ffb4ab;
-    --strong-bg: #d92d20;
-    --strong-fg: #ffffff;
-    --meter-warn: #f0a030;
-    --info-bg: #17324f;
-    --info-fg: #a9d2ff;
-    --neutral-bg: #2d3640;
-    --neutral-fg: #dbe1e7;
-    --add-bg: #173826;
-    --del-bg: #4a1d19;
-    --shadow: 0 4px 14px rgb(0 0 0 / 0.55);
-  }
+  --radius: var(--sc-radius);
+  --radius-lg: var(--sc-radius);
+  --font: var(--sc-font-body);
+  --display: var(--sc-font-display);
+  --mono: var(--sc-font-mono);
 }
 
 * {
@@ -82,21 +104,38 @@ body {
   background: var(--bg);
   color: var(--text);
 }
+/* Titles in Archivo, wide and in capitals (the framework's display voice); section titles a step smaller. */
+h1,
+h2 {
+  font-family: var(--display);
+  font-weight: 800;
+  font-stretch: 112%;
+  text-transform: uppercase;
+  letter-spacing: var(--sc-track-display);
+  line-height: 1.15;
+}
 h1 {
   font-size: 1.5rem;
   margin: 0 0 0.25rem;
 }
 h2 {
-  font-size: 1.15rem;
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: 0;
   margin: 1.5rem 0 0.5rem;
 }
 h3 {
   font-size: 1rem;
+  font-weight: 600;
   margin: 1rem 0 0.4rem;
 }
 .h-small {
   font-size: 0.95rem;
   margin: 1.2rem 0 0.4rem;
+}
+::selection {
+  background: var(--sc-mark);
+  color: var(--sc-mark-ink);
 }
 p {
   margin: 0.4rem 0;
@@ -104,7 +143,7 @@ p {
 code,
 .mono {
   font-family: var(--mono);
-  font-size: 0.92em;
+  font-size: 0.9em;
 }
 .muted {
   color: var(--muted);
@@ -142,11 +181,10 @@ code,
   color: var(--warn-fg);
 }
 
-/* focus: always visible */
+/* focus: always visible; the framework's ring: 2 px ink, 3 px away */
 :focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: 3px;
+  outline: var(--sc-focus-width) solid var(--focus);
+  outline-offset: var(--sc-focus-offset);
 }
 main:focus {
   outline: none;
@@ -160,7 +198,7 @@ main:focus {
 }
 .sidebar {
   background: var(--surface);
-  border-right: 1px solid var(--border);
+  border-right: var(--sc-rule-thin) solid var(--sc-rule);
   display: flex;
   flex-direction: column;
   padding: 0.75rem 0.5rem;
@@ -178,14 +216,17 @@ main:focus {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-weight: 700;
-  font-size: 1.2rem;
+  font-family: var(--display);
+  font-weight: 800;
+  font-stretch: 112%;
+  font-size: 1.3rem;
   padding: 0.25rem 0.75rem 0.75rem;
-  letter-spacing: 0.04em;
 }
 .brand img {
   flex: none;
 }
+/* sidebar entries in the framework's menu style: mono capitals; hover fills with the strong marker, the current
+   page has the marker line on the left */
 .navbtn {
   width: 100%;
   display: flex;
@@ -193,29 +234,40 @@ main:focus {
   align-items: center;
   text-align: left;
   border: 0;
+  border-left: var(--sc-rule-heavy) solid transparent;
   background: transparent;
-  padding: 0.55rem 0.75rem;
+  padding: 0.6rem 0.75rem 0.6rem calc(0.75rem - var(--sc-rule-heavy));
   border-radius: var(--radius);
   color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--sc-size-xs);
+  font-weight: 500;
+  letter-spacing: var(--sc-track-head);
+  text-transform: uppercase;
 }
-.navbtn:hover {
-  background: var(--surface-2);
-}
-.navbtn[aria-current='page'],
-.navbtn[aria-current='page']:hover {
+.navbtn:hover:not(:disabled) {
   background: var(--accent);
   color: var(--accent-text);
-  font-weight: 600;
 }
-.count {
-  background: var(--strong-bg);
-  color: var(--strong-fg);
-  border-radius: 999px;
-  min-width: 1.5rem;
-  padding: 0 0.4rem;
-  text-align: center;
-  font-size: 0.8rem;
+.navbtn[aria-current='page'],
+.navbtn[aria-current='page']:hover:not(:disabled) {
+  background: var(--sc-mark-wash);
+  color: var(--text);
+  border-left-color: var(--mark);
   font-weight: 700;
+}
+/* counter (waiting approvals): the framework's square counter on the strong marker */
+.count {
+  display: inline-grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-text);
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  font: 700 var(--sc-size-2xs) / 1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
 }
 .sidebar-foot {
   margin-top: auto;
@@ -254,55 +306,156 @@ input,
 textarea {
   font: inherit;
   color: inherit;
+  letter-spacing: normal;
+  text-transform: none;
 }
+/* buttons as in the framework: square, a control line instead of a fill, mono capitals; hover fills with ink */
 button {
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: var(--sc-rule-control) solid var(--sc-rule);
   border-radius: var(--radius);
   padding: 0.35rem 0.8rem;
   cursor: pointer;
+  font-family: var(--mono);
+  font-size: var(--sc-size-sm);
+  font-weight: 500;
+  letter-spacing: var(--sc-track-label);
+  text-transform: uppercase;
 }
 button:hover:not(:disabled) {
-  background: var(--surface-2);
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
 }
 button:disabled {
-  opacity: 0.55;
+  background: transparent;
+  border-color: var(--border);
+  color: var(--muted);
   cursor: not-allowed;
 }
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
-  font-weight: 600;
 }
 button.primary:hover:not(:disabled) {
-  filter: brightness(1.08);
-  background: var(--accent);
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+button.primary:disabled {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--muted);
 }
 button.danger {
   border-color: var(--danger-fg);
   color: var(--danger-fg);
 }
-button.linklike {
+button.danger:hover:not(:disabled) {
+  background: var(--danger-fg);
+  border-color: var(--danger-fg);
+  color: var(--bg);
+}
+/* a button that reads as a link: ink text, the marker as underline; hover fills with the strong marker */
+button.linklike,
+button.linklike:hover:not(:disabled) {
   background: none;
   border: 0;
   padding: 0;
-  color: var(--accent);
-  text-decoration: underline;
+  color: var(--text);
+  text-decoration: underline 2px var(--mark);
+  text-underline-offset: 3px;
   text-align: left;
-  font-weight: inherit;
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+button.linklike:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-text);
+  text-decoration-color: var(--accent);
 }
 input[type='text'],
 input[type='search'],
 input[type='number'],
 input[type='datetime-local'],
+input[type='password'],
 select,
 textarea {
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--control-border);
   border-radius: var(--radius);
   padding: 0.35rem 0.5rem;
   min-width: 0;
+}
+:is(input, select, textarea):focus-visible {
+  border-color: var(--text);
+}
+:is(input, textarea)::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+:is(input, select, textarea):disabled {
+  color: var(--muted);
+  border-color: var(--border);
+}
+/* checkboxes and radios are squares, filled with the strong marker when on */
+input[type='checkbox'],
+input[type='radio'] {
+  appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0 0.15rem 0 0;
+  vertical-align: -3px;
+  border: var(--sc-rule-control) solid var(--text);
+  border-radius: var(--radius);
+  background: var(--surface);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+}
+input[type='checkbox']::before,
+input[type='radio']::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: var(--accent-text);
+  transform: scale(0);
+}
+input[type='checkbox']::before {
+  width: 10px;
+  height: 10px;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
+}
+:is(input[type='checkbox'], input[type='radio']):checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:is(input[type='checkbox'], input[type='radio']):checked::before {
+  transform: scale(1);
+}
+input[type='checkbox']:indeterminate {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+input[type='checkbox']:indeterminate::before {
+  transform: scale(1);
+  height: 2px;
+  clip-path: none;
+}
+:is(input[type='checkbox'], input[type='radio']):disabled {
+  border-color: var(--border);
+  background: transparent;
+  cursor: not-allowed;
+}
+:is(input[type='checkbox'], input[type='radio']):disabled:checked {
+  background: var(--border);
+}
+input[type='range'],
+progress {
+  accent-color: var(--accent);
 }
 label.inline {
   display: inline-flex;
@@ -315,8 +468,12 @@ label.inline {
   flex-direction: column;
   gap: 0.2rem;
 }
-.field label {
-  font-weight: 600;
+/* field labels in the framework's label voice: mono capitals (not the label of a checkbox: that is a sentence) */
+.field > label:not(:has(input[type='checkbox'], input[type='radio'])),
+.filters label {
+  font: 500 var(--sc-size-xs) / 1.4 var(--mono);
+  letter-spacing: var(--sc-track-label);
+  text-transform: uppercase;
 }
 .form-grid {
   display: grid;
@@ -404,7 +561,7 @@ label.inline {
   margin-bottom: 0.75rem;
 }
 fieldset {
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--border);
   border-radius: var(--radius);
   padding: 0.5rem 0.75rem;
 }
@@ -419,15 +576,13 @@ fieldset {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
-  font-size: 0.85rem;
-  font-weight: 600;
 }
 
-/* tables */
+/* tables as in the framework: head in mono capitals over an ink line, rows apart by hairlines, no stripes */
 .table-wrap {
   overflow-x: auto;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--border);
   border-radius: var(--radius);
 }
 table {
@@ -439,13 +594,16 @@ td {
   text-align: left;
   vertical-align: top;
   padding: 0.5rem 0.65rem;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--sc-rule-thin) solid var(--border);
 }
 thead th {
-  background: var(--surface-2);
-  font-size: 0.8rem;
-  text-transform: none;
+  vertical-align: bottom;
+  color: var(--muted);
+  font: 500 var(--sc-size-2xs) / 1.3 var(--mono);
+  letter-spacing: var(--sc-track-head);
+  text-transform: uppercase;
   white-space: nowrap;
+  border-bottom-color: var(--sc-rule);
 }
 tbody tr:last-child > * {
   border-bottom: 0;
@@ -463,7 +621,7 @@ td.path {
 }
 .row-actions button {
   padding: 0.2rem 0.55rem;
-  font-size: 0.85rem;
+  font-size: var(--sc-size-xs);
 }
 /* a row with a "⋯" menu has at most two buttons next to it: keep them on one line, the table scrolls instead */
 .row-actions:has(.menu-trigger) {
@@ -480,6 +638,13 @@ td.path {
 }
 .row-danger > * {
   background: var(--danger-bg);
+}
+/* the tint is faint (the small red text on it must stay readable): a heavy line in front marks the row */
+.row-changed > :first-child {
+  border-left: var(--sc-rule-heavy) solid var(--sc-warn);
+}
+.row-danger > :first-child {
+  border-left: var(--sc-rule-heavy) solid var(--danger-fg);
 }
 .kv th {
   width: 220px;
@@ -503,7 +668,8 @@ td.path {
   padding: 0;
 }
 
-/* badges */
+/* badges: the framework's tags (square, a thin line, mono capitals). A status badge has the coloured square of
+   .sc-dot in front of its word; colour is never the only sign. */
 .badges {
   display: flex;
   flex-wrap: wrap;
@@ -511,38 +677,52 @@ td.path {
   align-items: center;
 }
 .badge {
-  display: inline-block;
-  padding: 0.05rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: var(--radius);
+  font: 500 var(--sc-size-2xs) / 1.1 var(--mono);
+  letter-spacing: var(--sc-track-label);
+  text-transform: uppercase;
   white-space: nowrap;
-  border: 1px solid transparent;
-}
-.badge-neutral {
-  background: var(--neutral-bg);
-  color: var(--neutral-fg);
+  border: var(--sc-rule-thin) solid var(--border);
+  color: var(--muted);
+  vertical-align: 1px;
 }
 .badge-info {
-  background: var(--info-bg);
-  color: var(--info-fg);
+  border-color: var(--text);
+  color: var(--text);
 }
-.badge-ok {
-  background: var(--ok-bg);
-  color: var(--ok-fg);
+.badge-ok,
+.badge-warn,
+.badge-danger {
+  color: var(--text);
 }
-.badge-warn {
-  background: var(--warn-bg);
-  color: var(--warn-fg);
+.badge-ok::before,
+.badge-warn::before,
+.badge-danger::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--ok-fg);
+}
+.badge-warn::before {
+  background: var(--sc-warn);
 }
 .badge-danger {
-  background: var(--danger-bg);
-  color: var(--danger-fg);
   border-color: var(--danger-fg);
+  color: var(--danger-fg);
+}
+.badge-danger::before {
+  background: var(--danger-fg);
 }
 .badge-strong-danger {
   background: var(--strong-bg);
+  border-color: var(--strong-bg);
   color: var(--strong-fg);
+  font-weight: 700;
 }
 
 /* live resource usage */
@@ -566,23 +746,25 @@ td.path {
   display: block;
   height: 0.4rem;
   min-width: 2rem;
-  border-radius: 999px;
-  background: var(--neutral-bg);
-  border: 1px solid var(--border);
+  background: var(--sc-none);
   overflow: hidden;
 }
 .usage-bar > span {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--mark);
 }
 
-/* banners, empty state, toasts */
+/* banners, empty state, toasts. A banner is a box on the panel with a heavy line on the left in the colour of
+   what it says (the framework's notice); the text stays ink. */
 .banner {
   border-radius: var(--radius);
   padding: 0.6rem 0.9rem;
   margin: 0.6rem 0;
-  border: 1px solid;
+  background: var(--surface);
+  color: var(--text);
+  border: var(--sc-rule-thin) solid var(--border);
+  border-left: 4px solid var(--text);
 }
 .banner p {
   margin: 0.2rem 0;
@@ -592,29 +774,26 @@ td.path {
   padding-left: 1.2rem;
 }
 .banner-info {
-  background: var(--info-bg);
-  color: var(--info-fg);
-  border-color: var(--info-fg);
+  border-left-color: var(--mark);
+  background: linear-gradient(var(--sc-mark-wash), var(--sc-mark-wash)), var(--surface);
 }
 .banner-ok {
-  background: var(--ok-bg);
-  color: var(--ok-fg);
-  border-color: var(--ok-fg);
+  border-left-color: var(--ok-fg);
 }
 .banner-warn {
-  background: var(--warn-bg);
-  color: var(--warn-fg);
-  border-color: var(--warn-fg);
+  border-left-color: var(--sc-warn);
 }
 .banner-danger {
-  background: var(--danger-bg);
-  color: var(--danger-fg);
   border-color: var(--danger-fg);
+  border-left-color: var(--danger-fg);
+}
+.banner-danger > :first-child {
+  color: var(--danger-fg);
 }
 .empty {
   text-align: center;
-  background: var(--surface);
-  border: 1px dashed var(--border);
+  background: transparent;
+  border: var(--sc-rule-thin) dashed var(--control-border);
   border-radius: var(--radius);
   padding: 2.5rem 1rem;
   margin: 1rem 0;
@@ -641,17 +820,16 @@ td.path {
   align-items: flex-start;
   padding: 0.55rem 0.8rem;
   border-radius: var(--radius);
-  border: 1px solid var(--border);
+  border: var(--sc-rule-control) solid var(--sc-rule);
+  border-left: 6px solid var(--sc-rule);
   background: var(--surface);
-  box-shadow: var(--shadow);
 }
 .toast-ok {
-  border-color: var(--ok-fg);
+  border-left-color: var(--ok-fg);
 }
 .toast-error {
   border-color: var(--danger-fg);
-  background: var(--danger-bg);
-  color: var(--danger-fg);
+  border-left-color: var(--danger-fg);
 }
 
 /* overflow menu ("⋯" button of a row: the less used actions) */
@@ -667,53 +845,68 @@ td.path {
   flex-direction: column;
   background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: var(--sc-rule-control) solid var(--sc-rule);
+  border-top-width: var(--sc-rule-heavy);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
 }
 .menu:focus {
   outline: none;
 }
+/* menu entries as in the framework's drop-down: body text; hover and focus fill with the strong marker */
 .menu .menu-item {
   border: 0;
-  border-radius: 4px;
-  padding: 0.4rem 0.7rem;
+  border-radius: var(--radius);
+  padding: 0.45rem 0.7rem;
   background: transparent;
   text-align: left;
-  font-size: 0.9rem;
+  font: 400 0.9rem / 1.3 var(--font);
+  letter-spacing: normal;
+  text-transform: none;
   white-space: nowrap;
 }
 .menu .menu-item:hover:not([aria-disabled='true']),
 .menu .menu-item:focus {
-  background: var(--surface-2);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.menu .menu-item:focus-visible:not([aria-disabled='true']) {
+  outline-offset: -2px;
+  outline-color: var(--accent-text);
 }
 .menu .menu-item.danger {
   color: var(--danger-fg);
   border: 0;
 }
-.menu .menu-item.danger:hover,
+.menu .menu-item.danger:hover:not([aria-disabled='true']),
 .menu .menu-item.danger:focus {
-  background: var(--danger-bg);
+  background: var(--danger-fg);
+  color: var(--bg);
+}
+.menu .menu-item.danger:focus-visible:not([aria-disabled='true']) {
+  outline-color: var(--bg);
 }
 .menu .menu-item[aria-disabled='true'] {
-  opacity: 0.55;
+  color: var(--muted);
   cursor: not-allowed;
+}
+.menu .menu-item[aria-disabled='true']:hover,
+.menu .menu-item[aria-disabled='true']:focus {
+  background: transparent;
+  color: var(--muted);
 }
 .menu .menu-item.danger:not(:first-child) {
   margin-top: 0.25rem;
-  border-top: 1px solid var(--border);
-  border-radius: 0 0 4px 4px;
+  border-top: var(--sc-rule-thin) solid var(--border);
 }
 
 /* keyboard shortcut help */
 kbd {
-  font-family: var(--mono);
-  font-size: 0.85em;
-  padding: 0.05rem 0.4rem;
-  border: 1px solid var(--border);
+  font: 500 0.85em / 1.3 var(--mono);
+  padding: 1px 5px;
+  border: var(--sc-rule-thin) solid var(--muted);
   border-bottom-width: 2px;
-  border-radius: 4px;
-  background: var(--surface-2);
+  border-radius: var(--radius);
+  background: transparent;
   color: var(--text);
 }
 .shortcuts {
@@ -724,7 +917,7 @@ kbd {
   grid-template-columns: 11rem 1fr;
   gap: 0.75rem;
   padding: 0.3rem 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--sc-rule-thin) solid var(--border);
 }
 .shortcut-row:last-child {
   border-bottom: 0;
@@ -741,10 +934,12 @@ kbd {
 
 /* dialog (native <dialog>) */
 /* title and footer stay put, only the body scrolls */
+/* the framework's dialog: a sheet with a heavy line on top, the page behind it darkened */
 dialog.modal {
   background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: var(--sc-rule-control) solid var(--sc-rule);
+  border-top-width: var(--sc-rule-heavy);
   border-radius: var(--radius-lg);
   padding: 0;
   width: min(560px, 92vw);
@@ -765,6 +960,9 @@ dialog.modal h2 {
   margin: 0;
   padding: 1rem 1.25rem 0.5rem;
   flex: none;
+  font: 700 var(--sc-size-sm) / 1.3 var(--mono);
+  letter-spacing: var(--sc-track-head);
+  text-transform: uppercase;
 }
 .modal-body {
   flex: 1 1 auto;
@@ -778,29 +976,38 @@ dialog.modal h2 {
   justify-content: flex-end;
   gap: 0.5rem;
   padding: 0.75rem 1.25rem;
-  border-top: 1px solid var(--border);
+  border-top: var(--sc-rule-thin) solid var(--border);
   background: var(--surface);
 }
 
-/* tabs */
+/* tabs as in the framework: mono capitals over an ink line, the selected tab underlined with the marker */
 [role='tablist'] {
   display: flex;
-  gap: 0.25rem;
-  border-bottom: 1px solid var(--border);
+  gap: 0.25rem 1.25rem;
+  border-bottom: var(--sc-rule-thin) solid var(--sc-rule);
   flex-wrap: wrap;
 }
-[role='tab'] {
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
+[role='tab'],
+[role='tab']:hover:not(:disabled) {
+  border: 0;
+  border-bottom: var(--sc-rule-heavy) solid transparent;
+  border-radius: 0;
   background: transparent;
-  padding: 0.45rem 1rem;
-}
-[role='tab'][aria-selected='true'] {
-  background: var(--surface);
-  border-color: var(--border);
-  font-weight: 700;
+  color: var(--muted);
+  padding: 0.6rem 0.1rem 0.45rem;
   margin-bottom: -1px;
+  font-size: var(--sc-size-xs);
+  letter-spacing: var(--sc-track-head);
+}
+[role='tab']:hover:not(:disabled) {
+  color: var(--text);
+  border-bottom-color: var(--text);
+}
+[role='tab'][aria-selected='true'],
+[role='tab'][aria-selected='true']:hover {
+  color: var(--text);
+  border-bottom-color: var(--mark);
+  font-weight: 700;
 }
 .tabpanel {
   padding: 1rem 0;
@@ -821,7 +1028,7 @@ dialog.modal h2 {
 .steps li[aria-current='step'] {
   color: var(--text);
   font-weight: 700;
-  border-bottom: 2px solid var(--accent);
+  border-bottom: var(--sc-rule-heavy) solid var(--mark);
 }
 .steps li.done {
   color: var(--ok-fg);
@@ -835,14 +1042,16 @@ dialog.modal h2 {
   display: flex;
   gap: 0.75rem;
   align-items: flex-start;
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--control-border);
   border-radius: var(--radius);
   padding: 0.6rem 0.8rem;
   cursor: pointer;
 }
 .template-card.selected {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  background: var(--sc-mark-wash);
 }
 .template-card.disabled {
   opacity: 0.6;
@@ -892,6 +1101,22 @@ dialog.modal h2 {
   flex-direction: column;
   gap: 0.35rem;
 }
+/* list entries that are buttons (approval queue, skill list, template list, overview numbers): body text on the
+   panel, a thin line; hover darkens the line instead of filling, so the grey text in them stays readable */
+.queue-item,
+.tpl-item,
+.stat-card {
+  font: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+  background: var(--surface);
+  border: var(--sc-rule-thin) solid var(--control-border);
+}
+:is(.queue-item, .tpl-item, .stat-card):hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--text);
+}
 .queue-item {
   width: 100%;
   display: flex;
@@ -901,19 +1126,19 @@ dialog.modal h2 {
   text-align: left;
   padding: 0.55rem 0.7rem;
 }
-.queue-item.selected {
+.queue-item.selected,
+.queue-item.selected:hover:not(:disabled) {
   border-color: var(--accent);
-  box-shadow: inset 4px 0 0 var(--accent);
-  background: var(--surface-2);
+  border-left: 4px solid var(--mark);
+  padding-left: calc(0.7rem - 3px);
+  background: var(--sc-mark-wash);
 }
 .approval-dialog {
   background: var(--surface);
-  border: 2px solid var(--border);
+  border: var(--sc-rule-control) solid var(--sc-rule);
+  border-top-width: var(--sc-rule-heavy);
   border-radius: var(--radius-lg);
   padding: 1rem 1.25rem;
-}
-.approval-dialog:focus-visible {
-  border-color: var(--focus);
 }
 .approval-dialog h2 {
   margin-top: 0;
@@ -923,14 +1148,15 @@ dialog.modal h2 {
 }
 .agent-text {
   margin: 0.75rem 0;
-  border: 1px dashed var(--border);
+  border: var(--sc-rule-thin) dashed var(--control-border);
   border-radius: var(--radius);
   padding: 0.5rem 0.8rem;
-  background: var(--surface-2);
+  background: var(--bg);
 }
 .agent-text figcaption {
-  font-size: 0.8rem;
-  font-weight: 700;
+  font: 500 var(--sc-size-2xs) / 1.4 var(--mono);
+  letter-spacing: var(--sc-track-head);
+  text-transform: uppercase;
   color: var(--muted);
 }
 .agent-text blockquote {
@@ -976,7 +1202,7 @@ dialog.modal h2 {
   font-family: var(--mono);
   font-size: 0.85rem;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--border);
   border-radius: var(--radius);
   padding: 0.6rem 0.8rem;
   overflow: auto;
@@ -1022,9 +1248,11 @@ dialog.modal h2 {
   grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
   gap: 1rem;
 }
+/* a block of the sheet: hairline frame, heavy ink line on top */
 .card {
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--border);
+  border-top: var(--sc-rule-heavy) solid var(--sc-rule);
   border-radius: var(--radius);
   padding: 0.75rem 1rem;
 }
@@ -1045,9 +1273,15 @@ dialog.modal h2 {
   cursor: pointer;
   width: fit-content;
   padding: 0.05rem 0.2rem;
-  border-radius: 4px;
-  color: var(--accent);
-  text-decoration: underline;
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: underline 2px var(--mark);
+  text-underline-offset: 3px;
+}
+.disclosure > summary:hover {
+  background: var(--accent);
+  color: var(--accent-text);
+  text-decoration-color: var(--accent);
 }
 .notes {
   margin: 0.2rem 0 0.2rem 0.4rem;
@@ -1080,9 +1314,10 @@ dialog.modal h2 {
 }
 
 .group-head th {
-  background: var(--surface-2);
-  font-size: 0.8rem;
-  letter-spacing: 0.02em;
+  background: var(--bg);
+  font: 700 var(--sc-size-2xs) / 1.3 var(--mono);
+  letter-spacing: var(--sc-track-head);
+  text-transform: uppercase;
 }
 .std-col {
   min-width: 7rem;
@@ -1090,7 +1325,7 @@ dialog.modal h2 {
 
 /* ---- terminals (xterm) -------------------------------------------------------------------------------- */
 .term {
-  --term-accent: var(--border);
+  --term-accent: var(--term-head);
   border: 2px solid var(--term-accent);
   border-radius: var(--radius);
   background: var(--term-bg);
@@ -1110,12 +1345,12 @@ dialog.modal h2 {
   background: var(--term-head);
 }
 .term-kind {
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  border: 1px solid var(--term-head-fg);
-  border-radius: 4px;
+  font: 700 var(--sc-size-2xs) / 1.6 var(--mono);
+  letter-spacing: var(--sc-track-head);
+  text-transform: uppercase;
+  border: var(--sc-rule-thin) solid var(--term-head-fg);
+  border-radius: var(--radius);
   padding: 0 0.4rem;
-  font-size: 0.8rem;
 }
 .term-sub {
   opacity: 0.95;
@@ -1125,12 +1360,23 @@ dialog.modal h2 {
   margin-left: auto;
   font-size: 0.85rem;
 }
+/* the head of a terminal is dark in both themes: its buttons are drawn light on dark */
 .term-tools button {
   padding: 0.15rem 0.6rem;
-  color: var(--text);
+  color: var(--term-head-fg);
+  border-color: var(--term-head-fg);
+}
+.term-tools button:hover:not(:disabled) {
+  background: var(--term-head-fg);
+  border-color: var(--term-head-fg);
+  color: var(--term-bg);
 }
 .term-tools button.primary {
   color: var(--accent-text);
+  border-color: var(--accent);
+}
+.term-tools button:focus-visible {
+  outline-color: var(--term-head-fg);
 }
 .term-screen {
   height: 420px;
@@ -1162,30 +1408,38 @@ dialog.modal h2 {
   gap: 0.5rem;
   flex-wrap: wrap;
 }
-.ssh-tab {
+.ssh-tab,
+.ssh-tab:hover:not(:disabled) {
   --term-accent: var(--border);
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--border);
-  border-bottom: 3px solid var(--term-accent);
-  border-radius: var(--radius) var(--radius) 0 0;
+  border: var(--sc-rule-thin) solid var(--control-border);
+  border-bottom: var(--sc-rule-heavy) solid var(--term-accent);
+  border-radius: var(--radius);
   background: var(--surface);
+  color: var(--text);
+  padding: 0.35rem 0.8rem;
+  margin: 0;
+}
+.ssh-tab:hover:not(:disabled) {
+  border-color: var(--text);
+  border-bottom-color: var(--term-accent);
 }
 .ssh-tab[data-active='true'] {
-  background: var(--surface-2);
+  background: var(--sc-mark-wash);
   border-color: var(--term-accent);
-  font-weight: 600;
+  font-weight: 700;
 }
 .ssh-dot {
   display: inline-block;
   width: 0.7rem;
   height: 0.7rem;
-  border-radius: 50%;
+  border-radius: var(--radius);
   background: var(--term-accent);
   margin-right: 0.35rem;
 }
 .xterm:focus-within {
-  outline: 2px solid var(--focus);
+  outline: var(--sc-focus-width) solid var(--mark);
   outline-offset: -2px;
 }
 
@@ -1198,15 +1452,21 @@ dialog.modal h2 {
 .host-swatch {
   width: 0.75rem;
   height: 0.75rem;
-  border-radius: 3px;
+  border-radius: var(--radius);
   display: inline-block;
 }
-.star {
+.star,
+.star:hover:not(:disabled) {
   border: 0;
   background: none;
+  color: var(--text);
   padding: 0 0.2rem;
+  font-family: var(--font);
   font-size: 1.1rem;
   line-height: 1;
+}
+.star:hover:not(:disabled) {
+  color: var(--mark-text);
 }
 .tags {
   display: flex;
@@ -1279,9 +1539,12 @@ dialog.modal h2 {
   text-align: left;
   padding: 0.5rem 0.6rem;
 }
-.tpl-item[aria-current='true'] {
+.tpl-item[aria-current='true'],
+.tpl-item[aria-current='true']:hover:not(:disabled) {
   border-color: var(--accent);
-  box-shadow: inset 3px 0 0 var(--accent);
+  border-left: 4px solid var(--mark);
+  padding-left: calc(0.6rem - 3px);
+  background: var(--sc-mark-wash);
 }
 .tpl-item-head {
   display: flex;
@@ -1332,7 +1595,7 @@ dialog.modal h2 {
 }
 .cm-host {
   height: 520px;
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--control-border);
   border-radius: var(--radius);
   overflow: hidden;
 }
@@ -1367,7 +1630,7 @@ dialog.modal h2 {
   gap: 0.2rem 0.75rem;
   align-items: center;
   padding: 0.25rem 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--sc-rule-thin) solid var(--border);
 }
 .tool-row .warn-text {
   grid-column: 1 / -1;
@@ -1414,7 +1677,7 @@ dd > .scroll-text {
 
 /* ---- file tree ----------------------------------------------------------------------------------------- */
 .file-tree {
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   max-height: 420px;
@@ -1437,14 +1700,17 @@ dd > .scroll-text {
   grid-template-columns: minmax(0, 1fr);
 }
 .tree-row:hover {
-  background: var(--surface-2);
+  background: var(--sc-mark-wash);
 }
 .tree-row.selected {
-  background: var(--info-bg);
-  color: var(--info-fg);
+  background: var(--accent);
+  color: var(--accent-text);
 }
 .tree-row.selected .muted {
-  color: var(--info-fg);
+  color: var(--accent-text);
+}
+.tree-row.selected:focus-visible {
+  outline-color: var(--text);
 }
 .tree-row:focus-visible {
   outline-offset: -3px;
@@ -1518,8 +1784,9 @@ dd > .scroll-text {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  border-radius: 999px;
+  border-radius: var(--radius);
   padding: 0.15rem 0.7rem;
+  font-size: var(--sc-size-xs);
 }
 .chip-toggle[aria-pressed='true'],
 .chip-toggle[aria-pressed='true']:hover:not(:disabled) {
@@ -1541,7 +1808,7 @@ dd > .scroll-text {
   top: 0.8rem;
   bottom: 0.8rem;
   width: 2px;
-  background: var(--border);
+  background: var(--control-border);
 }
 .timeline-item {
   position: relative;
@@ -1558,8 +1825,8 @@ dd > .scroll-text {
   width: 1.8rem;
   height: 1.8rem;
   margin-left: -1.2rem;
-  border-radius: 50%;
-  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  border: var(--sc-rule-control) solid var(--text);
   background: var(--surface);
   color: var(--text);
 }
@@ -1589,7 +1856,9 @@ dd > .scroll-text {
 .timeline-details > summary {
   cursor: pointer;
   color: var(--muted);
-  font-size: 0.85rem;
+  font: 500 var(--sc-size-2xs) / 1.6 var(--mono);
+  letter-spacing: var(--sc-track-label);
+  text-transform: uppercase;
 }
 .timeline-kv {
   margin: 0.3rem 0 0;
@@ -1631,8 +1900,9 @@ dd > .scroll-text {
 }
 .live-label {
   color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 600;
+  font: 500 var(--sc-size-2xs) / 1.4 var(--mono);
+  letter-spacing: var(--sc-track-label);
+  text-transform: uppercase;
 }
 .live-text {
   font-size: 0.82rem;
@@ -1643,15 +1913,13 @@ dd > .scroll-text {
   grid-column: 1 / -1;
   display: block;
   height: 0.4rem;
-  border-radius: 999px;
-  background: var(--neutral-bg);
-  border: 1px solid var(--border);
+  background: var(--sc-none);
   overflow: hidden;
 }
 .live-fill {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: var(--mark);
 }
 .live-fill-warn {
   background: var(--meter-warn);
@@ -1712,11 +1980,9 @@ dd > .scroll-text {
   border-radius: var(--radius);
 }
 .change-file.active {
-  background: var(--info-bg);
-  color: var(--info-fg);
-}
-.change-file.active .muted {
-  color: var(--info-fg);
+  background: var(--sc-mark-wash);
+  border-left: var(--sc-rule-heavy) solid var(--mark);
+  padding-left: calc(0.5rem - var(--sc-rule-heavy));
 }
 .change-file-main {
   display: flex;
@@ -1759,20 +2025,20 @@ dd > .scroll-text {
 .seg button {
   border-radius: 0;
   margin: 0;
-}
-.seg button:first-child {
-  border-radius: var(--radius) 0 0 var(--radius);
+  font-size: var(--sc-size-xs);
 }
 .seg button:last-child {
-  border-radius: 0 var(--radius) var(--radius) 0;
   border-left: 0;
 }
-.seg button[aria-pressed='true'] {
-  background: var(--surface-2);
+.seg button[aria-pressed='true'],
+.seg button[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
   font-weight: 700;
 }
 .hunk {
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--border);
   border-radius: var(--radius);
   margin: 0.6rem 0;
   overflow: hidden;
@@ -1783,7 +2049,8 @@ dd > .scroll-text {
   justify-content: space-between;
   gap: 0.6rem;
   flex-wrap: wrap;
-  background: var(--surface-2);
+  background: var(--bg);
+  border-bottom: var(--sc-rule-thin) solid var(--border);
   padding: 0.3rem 0.6rem;
   font-family: var(--mono);
   font-size: 0.82rem;
@@ -1819,7 +2086,7 @@ dd > .scroll-text {
   min-height: 1.35em;
 }
 .sbs-cell + .sbs-cell {
-  border-left: 1px solid var(--border);
+  border-left: var(--sc-rule-thin) solid var(--border);
 }
 .sbs-add {
   background: var(--add-bg);
@@ -1856,16 +2123,20 @@ dd > .scroll-text {
   align-items: center;
   gap: 0.4rem;
 }
-button.change-file-name {
+button.change-file-name,
+button.change-file-name:hover:not(:disabled) {
   background: transparent;
   border: 0;
   padding: 0;
   color: inherit;
   text-decoration: none;
-  font-weight: 600;
+  font: 600 1em / 1.5 var(--font);
+  letter-spacing: normal;
+  text-transform: none;
 }
-button.change-file-name:hover {
-  text-decoration: underline;
+button.change-file-name:hover:not(:disabled) {
+  text-decoration: underline 2px var(--mark);
+  text-underline-offset: 3px;
 }
 .changes-bar > div:first-child {
   flex: 1 1 20rem;
@@ -1897,12 +2168,16 @@ button.change-file-name:hover {
   min-width: 0;
   padding: 0.75rem 1rem;
   text-align: left;
-  background: var(--surface);
+  border-top: var(--sc-rule-heavy) solid var(--sc-rule);
   border-radius: var(--radius);
 }
+/* key figures in Archivo, as on the framework's figure rows */
 .stat-value {
+  font-family: var(--display);
   font-size: 2rem;
-  font-weight: 700;
+  font-weight: 800;
+  font-stretch: 112%;
+  font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
 .stat-label {
@@ -1934,7 +2209,8 @@ button.change-file-name:hover {
 .ov-card-head h2,
 .ov-wide h2 {
   margin: 0 0 0.5rem;
-  font-size: 1rem;
+  font: 700 var(--sc-size-sm) / 1.3 var(--mono);
+  letter-spacing: var(--sc-track-head);
 }
 .ov-card-head h2 {
   margin: 0;
@@ -1976,7 +2252,8 @@ button.change-file-name:hover {
   align-items: flex-start;
   gap: 0.2rem;
   padding: 0.6rem 0.75rem;
-  background: var(--surface-2);
+  background: var(--sc-mark-wash);
+  border-left: 4px solid var(--mark);
   border-radius: var(--radius);
 }
 .ov-approval-actions {
@@ -1993,7 +2270,7 @@ button.change-file-name:hover {
   padding: 0.3rem 0;
 }
 .ov-activity > li + li {
-  border-top: 1px solid var(--surface-2);
+  border-top: var(--sc-rule-thin) solid var(--border);
 }
 .ov-sb {
   font-weight: 600;
@@ -2022,7 +2299,7 @@ button.change-file-name:hover {
   outline: none;
 }
 .wizard-heading:focus-visible {
-  outline: 3px solid var(--focus);
+  outline: var(--sc-focus-width) solid var(--focus);
 }
 .folder-list,
 .client-list ul,
@@ -2036,7 +2313,7 @@ button.change-file-name:hover {
 .client-list,
 .template-pick,
 .method {
-  border: 1px solid var(--border);
+  border: var(--sc-rule-thin) solid var(--border);
   border-radius: var(--radius);
   padding: 0.5rem 0.8rem 0.6rem;
   margin: 0.6rem 0;
@@ -2053,7 +2330,7 @@ button.change-file-name:hover {
 .plan-step,
 .build-list li {
   padding: 0.35rem 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--sc-rule-thin) solid var(--border);
 }
 .client-row:last-child,
 .template-pick-row:last-child,
@@ -2067,7 +2344,7 @@ button.change-file-name:hover {
   gap: 0.75rem;
   align-items: flex-start;
   padding: 0.35rem 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--sc-rule-thin) solid var(--border);
 }
 .folder-main {
   min-width: 0;
@@ -2081,22 +2358,28 @@ button.change-file-name:hover {
   border-style: dashed;
 }
 .demo-title {
+  font-family: var(--display);
   font-weight: 700;
+  font-stretch: 112%;
+  text-transform: uppercase;
   font-size: 1.05rem;
   margin: 0;
 }
+/* the picture of a button: same look as a real one */
 .demo-button {
   display: inline-block;
   padding: 0.35rem 0.9rem;
-  border: 1px solid var(--border);
+  border: var(--sc-rule-control) solid var(--sc-rule);
   border-radius: var(--radius);
-  background: var(--surface-2);
+  background: transparent;
   color: var(--text);
+  font: 500 var(--sc-size-sm) / 1.5 var(--mono);
+  letter-spacing: var(--sc-track-label);
+  text-transform: uppercase;
   user-select: none;
 }
 .demo-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
-  font-weight: 600;
 }

@@ -19,6 +19,12 @@ files:
   - '!**/node_modules/**/*.{ts,d.ts,markdown}'
   # Markdown of dependencies is documentation, except the built-in skills of @abox/core (SKILL.md)
   - '!**/node_modules/**/!(SKILL).md'
+# The fonts of the spacy.cloud style framework are bundled into the renderer; their licence (SIL OFL 1.1) travels
+# with every copy.
+extraResources:
+  - from: src/renderer/fonts
+    to: licenses/fonts
+    filter: ['OFL.md', 'OFL-1.1.txt']
 asar: true
 # native addons cannot be dlopen()ed from inside the archive
 asarUnpack:
