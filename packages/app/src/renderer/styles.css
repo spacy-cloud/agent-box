@@ -78,6 +78,8 @@ body,
 }
 body {
   margin: 0;
+  /* The window never scrolls as a whole: the sidebar stays and .content scrolls on its own. */
+  overflow: hidden;
   font: 14px/1.5 var(--font);
   background: var(--bg);
   color: var(--text);
@@ -226,6 +228,9 @@ main:focus {
 }
 .content {
   overflow: auto;
+  /* Contains absolutely positioned descendants (e.g. the .sr-only table captions): without it they
+     hang off the document and make the whole window scrollable. */
+  position: relative;
   padding: 1.25rem 1.5rem 3rem;
 }
 .page-head {
