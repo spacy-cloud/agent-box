@@ -218,11 +218,18 @@ They never fire while you type in a field (input, text area, selection list, the
 while any dialog or a "⋯" menu is open, with **Ctrl**, **Alt** or **Meta** held (those belong to the system and
 the window), on key repeat or during text composition. Esc closes a dialog or a menu as before.
 
-**Themes.** The app follows the system's light or dark setting (`prefers-color-scheme`); there is no theme
-switch of its own. Every colour comes from a token in `styles.css` (`--surface`, `--text`, `--accent`, the
-`--ok-*`, `--warn-*`, `--danger-*`, `--info-*` and `--neutral-*` pairs, `--shadow`, `--scrim`, and the `--term-*`
-colours of the terminal, which stays dark in both themes); the accessibility test runs axe in both themes for every
-view.
+**Look and themes.** The app uses the spacy.cloud style framework
+(`git.spacy.cloud/spacycloud/devops/style-framework`, direction "data sheet"): paper and ink, hairlines and
+heavy rules instead of shadows, square corners, Archivo for titles, IBM Plex Sans for text, IBM Plex Mono in
+capitals for labels, table heads, tabs and buttons, and a single violet marker (`#9465be`, `#7e4fa8` under small
+white text) for the main button, the current page and the logo. Status colours (green, yellow, red) only mark
+states, always next to a word. The framework's token values are copied into `styles.css` as `--sc-*` variables
+(the framework's CSS itself is not bundled); the app's own names (`--surface`, `--text`, `--accent`, `--border`,
+`--control-border`, `--ok-*`, `--warn-*`, `--danger-*`, `--scrim`, the `--term-*` colours of the terminal, which
+stays dark in both themes) point at them. The fonts are bundled with the app (SIL OFL 1.1, licence in
+`packages/app/src/renderer/fonts/`); nothing is loaded from the network. The app follows the system's light or dark
+setting through `light-dark()`; there is no theme switch of its own. Every colour pair is one the framework checks
+for WCAG AA in both schemes, and the accessibility test runs axe in both themes for every view.
 
 ## Notifications and the tray
 

@@ -420,6 +420,10 @@ export` leaves out ignored paths the sandbox created (`stats.ignored`).
 
 ### Changed
 
+- GUI: new look from the spacy.cloud style framework ("data sheet"): paper and ink, lines instead of shadows,
+  square corners, the framework's fonts (Archivo, IBM Plex Sans, IBM Plex Mono; bundled, SIL OFL 1.1) and one
+  violet marker. The logo (app, window, tray, launcher and README) is violet. Layout, views and behaviour are unchanged;
+  light and dark follow the system as before.
 - GUI: dialogs keep their title and buttons in place; only the content between them scrolls (e.g. the
   long template list in New sandbox).
 - The built-in default policy lets agents use every built-in template except `host-shell`

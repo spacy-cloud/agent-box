@@ -76,7 +76,8 @@ test('Änderungen tab: tab order, files with flags, hunks side by side, selectio
   const { app, page, errors } = await launchGui(h);
   try {
     await openChanges(page);
-    const tabs = await page.getByRole('tab').allInnerTexts();
+    // textContent, not innerText: the tabs are drawn in capitals (style framework), the labels are unchanged
+    const tabs = await page.getByRole('tab').allTextContents();
     expect(tabs.slice(0, 5)).toEqual([
       'Übersicht',
       'Terminal',
