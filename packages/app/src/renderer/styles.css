@@ -66,13 +66,14 @@
   --warn-bg: color-mix(in srgb, var(--sc-warn) 8%, transparent);
   --danger-bg: color-mix(in srgb, var(--sc-down) 6%, transparent);
   /* selected text in the editor: a stronger wash of the marker, the text on it stays ink */
-  --select-bg: color-mix(in srgb, var(--sc-mark) 30%, transparent);
+  --select-bg: color-mix(in srgb, var(--sc-mark) 16%, transparent);
   /* diff lines carry ink only, so they can be a little stronger */
   --add-bg: var(--ok-bg);
   --del-bg: color-mix(in srgb, var(--sc-down) 12%, transparent);
   --strong-bg: var(--sc-down);
   --strong-fg: var(--sc-paper);
-  --meter-warn: var(--sc-warn);
+  /* the darker yellow: a bar on the grey "no data" track needs 3:1 against it */
+  --meter-warn: var(--sc-warn-text);
   /* the framework darkens the page behind a dialog with ink; in dark mode ink is light, so the dark value of the
      page is used there instead (a scrim must not brighten) */
   --scrim: light-dark(color-mix(in srgb, #111315 45%, transparent), rgb(0 0 0 / 0.6));
@@ -134,7 +135,7 @@ h3 {
   margin: 1.2rem 0 0.4rem;
 }
 ::selection {
-  background: var(--sc-mark);
+  background: var(--sc-mark-strong);
   color: var(--sc-mark-ink);
 }
 p {
@@ -248,6 +249,10 @@ main:focus {
 .navbtn:hover:not(:disabled) {
   background: var(--accent);
   color: var(--accent-text);
+}
+.navbtn:hover:not(:disabled) .count {
+  background: var(--accent-text);
+  color: var(--accent);
 }
 .navbtn[aria-current='page'],
 .navbtn[aria-current='page']:hover:not(:disabled) {
@@ -451,7 +456,8 @@ input[type='checkbox']:indeterminate::before {
   cursor: not-allowed;
 }
 :is(input[type='checkbox'], input[type='radio']):disabled:checked {
-  background: var(--border);
+  background: var(--muted);
+  border-color: var(--muted);
 }
 input[type='range'],
 progress {
@@ -689,6 +695,10 @@ td.path {
   border: var(--sc-rule-thin) solid var(--border);
   color: var(--muted);
   vertical-align: 1px;
+}
+.badge-ident {
+  text-transform: none;
+  letter-spacing: normal;
 }
 .badge-info {
   border-color: var(--text);
@@ -1161,7 +1171,6 @@ dialog.modal h2 {
 }
 .agent-text blockquote {
   margin: 0.3rem 0 0;
-  font-style: italic;
 }
 .chips,
 .risk-list {
@@ -1310,6 +1319,18 @@ dialog.modal h2 {
   .badge,
   button {
     border: 1px solid ButtonText;
+  }
+  /* the drawn checkboxes: the tick and the filled square must stay apart from an empty one */
+  :is(input[type='checkbox'], input[type='radio']) {
+    border-color: CanvasText;
+  }
+  :is(input[type='checkbox'], input[type='radio']):checked,
+  input[type='checkbox']:indeterminate {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  :is(input[type='checkbox'], input[type='radio'])::before {
+    background: HighlightText;
   }
 }
 
@@ -1466,7 +1487,8 @@ dialog.modal h2 {
   line-height: 1;
 }
 .star:hover:not(:disabled) {
-  color: var(--mark-text);
+  background: var(--accent);
+  color: var(--accent-text);
 }
 .tags {
   display: flex;

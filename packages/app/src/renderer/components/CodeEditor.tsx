@@ -31,7 +31,7 @@ const highlight = HighlightStyle.define([
   { tag: [tags.propertyName, tags.definitionKeyword], color: 'var(--mark-text)' },
   { tag: [tags.string, tags.content], color: 'var(--text)' },
   { tag: [tags.number, tags.bool, tags.null, tags.atom], color: 'var(--warn-fg)' },
-  { tag: [tags.comment, tags.lineComment], color: 'var(--muted)', fontStyle: 'italic' },
+  { tag: [tags.comment, tags.lineComment], color: 'var(--muted)' },
   { tag: [tags.meta, tags.separator, tags.punctuation], color: 'var(--muted)' },
   { tag: [tags.labelName, tags.typeName], color: 'var(--ok-fg)' },
 ]);

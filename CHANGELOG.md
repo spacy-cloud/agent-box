@@ -422,7 +422,7 @@ export` leaves out ignored paths the sandbox created (`stats.ignored`).
 
 - GUI: new look from the spacy.cloud style framework ("data sheet"): paper and ink, lines instead of shadows,
   square corners, the framework's fonts (Archivo, IBM Plex Sans, IBM Plex Mono; bundled, SIL OFL 1.1) and one
-  violet marker. The logo, the window and the tray icon are violet. Layout, views and behaviour are unchanged;
+  violet marker. The logo and the app icons (window, tray, launcher) are violet. Layout, views and behaviour are unchanged;
   light and dark follow the system as before.
 - GUI: dialogs keep their title and buttons in place; only the content between them scrolls (e.g. the
   long template list in New sandbox).
