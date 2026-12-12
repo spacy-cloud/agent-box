@@ -360,6 +360,7 @@
   "detail.terminal.shell": "Shell",
   "detail.terminal.startClaude": "Claude starten",
   "detail.terminal.claudeBypass": "Claude läuft im Bypass-Modus: keine Rückfragen innerhalb dieser Sandbox. abox hat die Bedingungen geprüft (Container, kopierter Workspace, Allowlist mit der Anthropic-API, abox-Token, Nutzer ohne root). Prüfe die Änderungen, bevor du sie übernimmst.",
+  "detail.terminal.claudeLogin": "Problem mit der Anmeldung dieser Sandbox: {warning}",
   "detail.terminal.claudeNormal": "Claude läuft im normalen Modus und fragt vor jeder Aktion. Der Bypass-Modus ist aus wegen der Bedingung „{condition}“: {reason}",
   "detail.terminal.notRunning.text": "Starte die Sandbox, um ein Terminal zu öffnen.",
   "detail.terminal.notRunning.title": "Sandbox läuft nicht",

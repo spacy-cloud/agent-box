@@ -89,9 +89,12 @@ const tty = new TtyManager({
     });
     return {
       backend: backendFromTtySession(s, id),
-      mode: s.bypass
-        ? { bypass: true }
-        : { bypass: false, condition: s.condition, reason: s.reason },
+      mode: {
+        ...(s.bypass
+          ? { bypass: true }
+          : { bypass: false, condition: s.condition, reason: s.reason }),
+        ...(s.warnings ? { warnings: s.warnings } : {}),
+      },
     };
   },
   openSsh: async (hostId, size) => {

@@ -157,8 +157,8 @@ export async function buildProxyInjections(
   return out;
 }
 
-const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const FORBIDDEN_ENV =
+export const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+export const FORBIDDEN_ENV =
   /^(PATH|HOME|SHELL|IFS|ENV|BASH_ENV|PYTHONPATH|PYTHONSTARTUP|NODE_OPTIONS|PERL5OPT|RUBYOPT|LD_.*|DYLD_.*)$/;
 
 /** `github-token` -> `GITHUB_TOKEN`. */

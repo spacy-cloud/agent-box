@@ -478,9 +478,9 @@ describe('templates step', () => {
 
   it('preselects what the projects point to, offers only templates that can be built and says the build has network access', async () => {
     await toTemplates();
-    expect(
-      ((await screen.findByRole('checkbox', { name: 'node-dev' })) as HTMLInputElement).checked,
-    ).toBe(true);
+    // the checkbox is drawn before the detection result preselects it: wait for the state, not the box
+    const nodeDev = (await screen.findByRole('checkbox', { name: 'node-dev' })) as HTMLInputElement;
+    await waitFor(() => expect(nodeDev.checked).toBe(true));
     expect((screen.getByRole('checkbox', { name: 'py-uv' }) as HTMLInputElement).checked).toBe(
       false,
     );
@@ -492,7 +492,9 @@ describe('templates step', () => {
 
   it('builds the chosen templates in the background, one after the other, through the normal build action', async () => {
     const m = await toTemplates();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'py-uv' }));
+    const nodeDev = (await screen.findByRole('checkbox', { name: 'node-dev' })) as HTMLInputElement;
+    await waitFor(() => expect(nodeDev.checked).toBe(true)); // preselected (see above)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'py-uv' }));
     fireEvent.click(screen.getByRole('button', { name: 'Build 2 template(s) in the background' }));
     await waitFor(() => expect(callsTo(m.calls, 'templates:build')).toHaveLength(2));
     expect(

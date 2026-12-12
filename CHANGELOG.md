@@ -10,6 +10,13 @@ release. Nothing has been released yet.
 
 ### Added
 
+- `abox agent claude` warns about the login a sandbox got: an API key passed as `CLAUDE_CODE_OAUTH_TOKEN` (or a
+  token from `claude setup-token` passed as `ANTHROPIC_API_KEY`), a value of neither kind, a token cut off when
+  pasted (shorter than 100 characters), and a keyring value that changed after the sandbox was created. abox records
+  only kind, length and a salted SHA-256 fingerprint at create (`effective.claudeAuth`), never the value, so a
+  renewed token of the same length is noticed too; reading the keyring for the comparison can bring up its unlock
+  dialog; the warnings appear at start, with
+  `--check`, in `--json` (`warnings`), in the app's banner and in the `agent.start` audit entry.
 - Claude Code inside a sandbox (#55): `abox agent claude [<sandbox>] [-- <claude args>]` and a **Start Claude**
   button in the app's terminal tab start Claude Code in a sandbox, by a human only (`startAgent` / `checkAgent`
   require the human context; the MCP server has no tool for it). Claude runs without permission prompts
@@ -581,6 +588,8 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 ### Fixed
 
+- `config.yaml` refused `secrets.<ref>.env`, the documented way to give a secret another environment variable (for
+  example an API key as `ANTHROPIC_API_KEY` for the `claude-code` template); the injection code already supported it.
 - App: the whole window could be scrolled on long pages (noticed after the shortcuts dialog): the screen-reader
   table captions are positioned absolutely and hung off the document instead of the content area. `.content` now
   contains them, and the window itself no longer scrolls.

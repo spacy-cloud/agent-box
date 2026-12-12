@@ -3,6 +3,7 @@ import { parse as parseYaml, YAMLParseError } from 'yaml';
 import { z } from 'zod';
 import { AboxError } from '../errors.js';
 import type { ErrorIssue } from '../errors.js';
+import { ENV_NAME_RE, FORBIDDEN_ENV } from '../secrets/inject.js';
 import { parseDuration } from '../template/schema.js';
 
 const MINUTE = 60_000;
@@ -23,6 +24,15 @@ const secretSchema = z.strictObject({
   scheme: z.enum(['bearer', 'basic-x-access-token', 'raw']).optional(),
   /** Destination hosts the secret may be injected for. */
   hosts: z.array(z.string().min(1)).optional(),
+  /** Environment variable for `inject: env` (default: from the ref, `github-token` -> `GITHUB_TOKEN`). */
+  env: z
+    .string()
+    .regex(ENV_NAME_RE, { error: 'secrets.<ref>.env must be an environment variable name' })
+    .refine((v) => !FORBIDDEN_ENV.test(v), {
+      error:
+        'secrets.<ref>.env must not be a variable that changes how programs start (PATH, LD_*, ...)',
+    })
+    .optional(),
 });
 
 export const configSchema = z.strictObject({

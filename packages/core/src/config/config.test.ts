@@ -102,6 +102,13 @@ secrets:
     expect(err.message).toContain('limits.execTimeoutMs');
   });
 
+  it('maps a secret to an environment variable (secrets.<ref>.env) and refuses a bad name', () => {
+    const cfg = parseConfig('secrets:\n  claude-code-oauth-token:\n    env: ANTHROPIC_API_KEY\n');
+    expect(cfg.secrets['claude-code-oauth-token']).toEqual({ env: 'ANTHROPIC_API_KEY' });
+    expect(() => parseConfig('secrets:\n  x:\n    env: "A B"\n')).toThrow(/secrets\.x\.env/);
+    expect(() => parseConfig('secrets:\n  x:\n    env: LD_PRELOAD\n')).toThrow(/secrets\.x\.env/);
+  });
+
   it('reports YAML syntax errors with a line', () => {
     try {
       parseConfig('a: [1, 2\nb: 3');
