@@ -1,4 +1,5 @@
 import { rm } from 'node:fs/promises';
+import { CLAUDE_AUTH_ENVS, type ClaudeAuthRecord, claudeAuthShape } from '../agents/claude.js';
 import { AboxError, isAboxError } from '../errors.js';
 import type { SandboxProvider } from '../provider.js';
 import { hashJson } from '../state/canonical.js';
@@ -16,6 +17,7 @@ import { domainCovered } from '../policy/domains.js';
 import { tryParseDuration, tryParseSize } from '../policy/units.js';
 import {
   buildEnvSecrets,
+  envNameFor,
   buildFileSecrets,
   buildProxyInjections,
   normalizeHost,
@@ -919,6 +921,7 @@ export async function createSandbox(
     let injections: NetworkSpec['injections'] = [];
     let envSecrets: Record<string, string> = {};
     let files: SandboxSpec['files'] = [];
+    const claudeAuth: ClaudeAuthRecord[] = [];
     if (template.secrets.length > 0) {
       for (const s of template.secrets) {
         try {
@@ -930,6 +933,14 @@ export async function createSandbox(
       }
       injections = await buildProxyInjections(template.secrets, I.secretStore, I.config.secrets);
       envSecrets = await buildEnvSecrets(template.secrets, I.secretStore, I.config.secrets);
+      // Kind and length (never the value) of the login Claude Code would read, for `abox agent`.
+      for (const s of template.secrets) {
+        if (s.inject !== 'env') continue;
+        const env = I.config.secrets?.[s.ref]?.env ?? envNameFor(s.ref);
+        const v = envSecrets[env];
+        if (v !== undefined && (CLAUDE_AUTH_ENVS as readonly string[]).includes(env))
+          claudeAuth.push({ ref: s.ref, env, ...claudeAuthShape(v) });
+      }
       files = await buildFileSecrets(template.secrets, I.secretStore);
       I.noteSecrets([
         ...Object.values(envSecrets),
@@ -1025,6 +1036,7 @@ export async function createSandbox(
       imageRef: image.ref,
       ...(fromSnapshot ? { clonedFrom: fromSnapshot } : {}),
       ...(prepared.warnings.length > 0 ? { workspaceWarnings: prepared.warnings } : {}),
+      ...(claudeAuth.length > 0 ? { claudeAuth } : {}),
       ...(cachePlan.status !== 'none'
         ? {
             caches: {

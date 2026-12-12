@@ -59,6 +59,22 @@ describe('abox agent claude', () => {
     expect(j.json).toMatchObject({ ok: true, data: { bypass: false, condition: 'network' } });
   });
 
+  it('--check prints the warnings about the token, also in --json', async () => {
+    const warning =
+      'the secret claude-code-oauth-token (CLAUDE_CODE_OAUTH_TOKEN) has only 89 characters';
+    const s = stub({ agent: 'claude', sandboxId: ID, bypass: true, warnings: [warning] });
+    const r = await run(t, ['agent', 'claude', ID, '--check'], {
+      openRuntime: () => Promise.resolve(s.rt),
+    });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toContain('bypass mode on');
+    expect(r.stdout).toContain(`warning: ${warning}`);
+    const j = await run(t, ['--json', 'agent', 'claude', ID, '--check'], {
+      openRuntime: () => Promise.resolve(s.rt),
+    });
+    expect(j.json).toMatchObject({ ok: true, data: { warnings: [warning] } });
+  });
+
   it('needs an interactive terminal to start Claude', async () => {
     const s = stub({ agent: 'claude', sandboxId: ID, bypass: true });
     const r = await run(t, ['--json', 'agent', 'claude', ID], {

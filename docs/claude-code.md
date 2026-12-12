@@ -184,6 +184,13 @@ both print one line: bypass mode on, or normal mode and the condition that faile
 build; rebuild the template for a newer version) and is not offered to agents by the built-in
 policy.
 
+**When Claude answers 401.** A sandbox gets the token when it is created. abox notes what kind of
+value that was and how long (never the value) and warns at each start, also with `--check` and in
+the app: an API key (`sk-ant-api…`) where a token from `claude setup-token` (`sk-ant-oat01-…`)
+belongs, or the other way round; a value that is neither; a token shorter than 100 characters
+(cut off when pasted; `abox secret set` prints the length it stored); and a keyring value that
+changed after the sandbox was created (the sandbox keeps the old one: create a new sandbox).
+
 **When is bypass mode on?** Only when every condition holds. abox checks them from what it recorded
 when it created the sandbox and what the engine reports, never from anything inside the sandbox:
 

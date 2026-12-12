@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   type AgentSandboxFacts,
   checkClaudeBypass,
+  claudeAuthShape,
+  claudeAuthWarnings,
   claudeArgv,
   claudeSettings,
   claudeState,
@@ -251,5 +253,55 @@ describe('settings files', () => {
       defaultMode: 'bypassPermissions',
       disableAutoMode: 'disable',
     });
+  });
+});
+
+describe('claudeAuthShape / claudeAuthWarnings', () => {
+  const OAUTH = `sk-ant-oat01-${'a'.repeat(95)}`;
+  const KEY = `sk-ant-api03-${'b'.repeat(95)}`;
+  const rec = (env: string, value: string) => ({
+    ref: 'claude-code-oauth-token',
+    env,
+    ...claudeAuthShape(value),
+  });
+
+  it('classifies by prefix and counts characters, never keeping the value', () => {
+    expect(claudeAuthShape(OAUTH)).toEqual({ kind: 'oauth', length: 108 });
+    expect(claudeAuthShape(KEY)).toEqual({ kind: 'api-key', length: 108 });
+    expect(claudeAuthShape('sk-ant-usr-xyz')).toEqual({ kind: 'other', length: 14 });
+    expect(claudeAuthShape('')).toEqual({ kind: 'other', length: 0 });
+    expect(JSON.stringify(claudeAuthShape(OAUTH))).not.toContain('aaaa');
+  });
+
+  it('is quiet for the right kind of value and for sandboxes without a record', () => {
+    expect(claudeAuthWarnings([rec('CLAUDE_CODE_OAUTH_TOKEN', OAUTH)])).toEqual([]);
+    expect(claudeAuthWarnings([rec('ANTHROPIC_API_KEY', KEY)])).toEqual([]);
+    expect(claudeAuthWarnings(undefined)).toEqual([]);
+    // ANTHROPIC_AUTH_TOKEN (a gateway token) has no known format
+    expect(claudeAuthWarnings([rec('ANTHROPIC_AUTH_TOKEN', 'whatever')])).toEqual([]);
+  });
+
+  it('names the problem for each wrong kind', () => {
+    const [apiAsOauth] = claudeAuthWarnings([rec('CLAUDE_CODE_OAUTH_TOKEN', KEY)]);
+    expect(apiAsOauth).toContain('is an API key');
+    const [other] = claudeAuthWarnings([rec('CLAUDE_CODE_OAUTH_TOKEN', 'sk-ant-usr-1')]);
+    expect(other).toContain('does not start like a token from "claude setup-token"');
+    const [cut] = claudeAuthWarnings([rec('CLAUDE_CODE_OAUTH_TOKEN', OAUTH.slice(0, 89))]);
+    expect(cut).toContain('only 89 characters');
+    const [oauthAsKey] = claudeAuthWarnings([rec('ANTHROPIC_API_KEY', OAUTH)]);
+    expect(oauthAsKey).toContain('passed as an API key');
+    const [otherKey] = claudeAuthWarnings([rec('ANTHROPIC_API_KEY', 'nope')]);
+    expect(otherKey).toContain('does not start like an API key');
+  });
+
+  it('notices a keyring value that changed after create (kind or length)', () => {
+    const r = [rec('CLAUDE_CODE_OAUTH_TOKEN', OAUTH)];
+    expect(claudeAuthWarnings(r, new Map([[r[0]!.ref, claudeAuthShape(OAUTH)]]))).toEqual([]);
+    const changed = claudeAuthWarnings(r, new Map([[r[0]!.ref, claudeAuthShape(KEY)]]));
+    expect(changed).toHaveLength(1);
+    expect(changed[0]).toContain('changed in the keyring');
+    expect(
+      claudeAuthWarnings(r, new Map([[r[0]!.ref, claudeAuthShape(OAUTH.slice(1))]])),
+    ).toHaveLength(1);
   });
 });

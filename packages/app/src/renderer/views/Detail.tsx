@@ -420,6 +420,13 @@ function TerminalTab(props: { id: string; name: string; state: string; owner: st
           </Banner>
         )
       ) : null}
+      {run === 'claude'
+        ? (mode?.warnings ?? []).slice(0, 5).map((w, i) => (
+            <Banner key={i} tone="warn">
+              {safeInline(w, 400)}
+            </Banner>
+          ))
+        : null}
       {run === 'claude' ? (
         <TerminalPane
           key="claude"

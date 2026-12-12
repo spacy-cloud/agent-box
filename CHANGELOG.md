@@ -10,6 +10,11 @@ release. Nothing has been released yet.
 
 ### Added
 
+- `abox agent claude` warns about the login a sandbox got: an API key passed as `CLAUDE_CODE_OAUTH_TOKEN` (or a
+  token from `claude setup-token` passed as `ANTHROPIC_API_KEY`), a value of neither kind, a token cut off when
+  pasted (shorter than 100 characters), and a keyring value that changed after the sandbox was created. abox records
+  only kind and length at create (`effective.claudeAuth`), never the value; the warnings appear at start, with
+  `--check`, in `--json` (`warnings`), in the app's banner and in the `agent.start` audit entry.
 - Claude Code inside a sandbox (#55): `abox agent claude [<sandbox>] [-- <claude args>]` and a **Start Claude**
   button in the app's terminal tab start Claude Code in a sandbox, by a human only (`startAgent` / `checkAgent`
   require the human context; the MCP server has no tool for it). Claude runs without permission prompts
@@ -581,6 +586,8 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 ### Fixed
 
+- `config.yaml` refused `secrets.<ref>.env`, the documented way to give a secret another environment variable (for
+  example an API key as `ANTHROPIC_API_KEY` for the `claude-code` template); the injection code already supported it.
 - `reownArchive` (handing a directory to another numeric user) stalled on a symlink entry without target with
   tar-stream 3.3, which reads such a target from the entry body; the entry is now ended and written with an empty
   target, which extraction refuses as before.

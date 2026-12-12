@@ -203,11 +203,13 @@ caches:
   max_age: 30d # `abox gc` removes package caches that nobody used for this long (default 30d)
 defaults:
   template: node-dev # optional: used by `abox create` / `sandbox_create` without a template
-secrets: # per secret reference: how the proxy places it
+secrets: # per secret reference: how the proxy places it, or which variable gets it
   github-token:
     scheme: basic-x-access-token # bearer | basic-x-access-token | raw
     header: Authorization
     hosts: [github.com] # can only narrow the hosts a template declares
+  claude-code-oauth-token:
+    env: ANTHROPIC_API_KEY # inject: env only; default is derived from the ref (CLAUDE_CODE_OAUTH_TOKEN)
 ```
 
 `backends.default` no longer exists and is rejected with an explanatory error: every template names

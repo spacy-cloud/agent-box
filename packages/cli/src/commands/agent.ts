@@ -116,7 +116,11 @@ export function registerAgent(program: Command, cli: Cli): void {
           if (!ref) throw invalid('--check needs a sandbox', 'Name the sandbox to check.');
           const id = await resolveSandboxId(cli, ref);
           const r = await rt.abox.checkAgent(cli.caller(), id, 'claude');
-          cli.success(r, () => `${describeAgentMode(cli, r)}\n`);
+          cli.success(r, () =>
+            [describeAgentMode(cli, r), ...(r.warnings ?? []).map((w) => `warning: ${safe(w)}`)]
+              .map((l) => `${l}\n`)
+              .join(''),
+          );
           return;
         }
         requireTerminal(cli, 'abox agent claude');
@@ -164,6 +168,7 @@ export function registerAgent(program: Command, cli: Cli): void {
           bypass: o.bypass !== false,
         });
         cli.err(`${describeAgentMode(cli, session)}\n`);
+        for (const w of session.warnings ?? []) cli.warn(safe(w));
         const code = await runTerminal(cli, session);
         if (code !== 0) throw new CliExit(code);
       },

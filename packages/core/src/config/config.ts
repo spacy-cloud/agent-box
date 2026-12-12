@@ -23,6 +23,13 @@ const secretSchema = z.strictObject({
   scheme: z.enum(['bearer', 'basic-x-access-token', 'raw']).optional(),
   /** Destination hosts the secret may be injected for. */
   hosts: z.array(z.string().min(1)).optional(),
+  /** Environment variable for `inject: env` (default: from the ref, `github-token` -> `GITHUB_TOKEN`). */
+  env: z
+    .string()
+    .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, {
+      error: 'secrets.<ref>.env must be an environment variable name',
+    })
+    .optional(),
 });
 
 export const configSchema = z.strictObject({

@@ -303,3 +303,90 @@ export function claudeState(existing: Json, workspacePath: string, bypass: boole
   }
   return out;
 }
+
+// -- the token Claude gets ---------------------------------------------------------------------
+
+/** Environment variables Claude Code takes its login from. */
+export const CLAUDE_AUTH_ENVS = [
+  'CLAUDE_CODE_OAUTH_TOKEN',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+] as const;
+
+/**
+ * What kind of value a secret holds, by its prefix: `oauth` from `claude setup-token`
+ * (`sk-ant-oat01-…`), `api-key` from the Console (`sk-ant-api03-…`), anything else `other`.
+ */
+export type ClaudeAuthKind = 'oauth' | 'api-key' | 'other';
+
+/** Kind and length of a value; never the value. */
+export interface ClaudeAuthShape {
+  kind: ClaudeAuthKind;
+  length: number;
+}
+
+/** What a sandbox got at create, per secret Claude reads its login from. */
+export interface ClaudeAuthRecord extends ClaudeAuthShape {
+  ref: string;
+  env: string;
+}
+
+/** Tokens from `claude setup-token` are longer than this; a shorter one was cut off when pasted. */
+export const OAUTH_MIN_LENGTH = 100;
+
+export function claudeAuthShape(value: string): ClaudeAuthShape {
+  const kind: ClaudeAuthKind = /^sk-ant-oat\d+-/.test(value)
+    ? 'oauth'
+    : /^sk-ant-api\d+-/.test(value)
+      ? 'api-key'
+      : 'other';
+  return { kind, length: [...value].length };
+}
+
+/**
+ * Warnings about the login a sandbox got at create (`recorded`), and about the keyring value now
+ * (`current`, by ref; absent when it cannot be read). Only kinds and lengths are compared: abox does
+ * not keep the value. Empty when nothing looks wrong or nothing was recorded (older sandboxes).
+ */
+export function claudeAuthWarnings(
+  recorded: readonly ClaudeAuthRecord[] | undefined,
+  current: ReadonlyMap<string, ClaudeAuthShape> = new Map(),
+): string[] {
+  const out: string[] = [];
+  for (const r of recorded ?? []) {
+    const what = `the secret ${r.ref} (${r.env})`;
+    if (r.env === 'CLAUDE_CODE_OAUTH_TOKEN') {
+      if (r.kind === 'api-key') {
+        out.push(
+          `${what} is an API key (sk-ant-api…), not a token from "claude setup-token": Claude will answer 401. ` +
+            `Store the token from "claude setup-token", or pass an API key as ANTHROPIC_API_KEY ` +
+            `(config.yaml: secrets: { ${r.ref}: { env: ANTHROPIC_API_KEY } }).`,
+        );
+      } else if (r.kind === 'other') {
+        out.push(
+          `${what} does not start like a token from "claude setup-token" (sk-ant-oat01-…): Claude will probably answer 401.`,
+        );
+      } else if (r.length < OAUTH_MIN_LENGTH) {
+        out.push(
+          `${what} has only ${r.length} characters; a token from "claude setup-token" is longer. ` +
+            `It was probably cut off when pasted: store it again and check the length "abox secret set" prints.`,
+        );
+      }
+    } else if (r.env === 'ANTHROPIC_API_KEY' && r.kind !== 'api-key') {
+      out.push(
+        r.kind === 'oauth'
+          ? `${what} is a token from "claude setup-token", but it is passed as an API key: Claude will answer 401. ` +
+              `Remove the env mapping for ${r.ref} in config.yaml.`
+          : `${what} does not start like an API key (sk-ant-api…): Claude will probably answer 401.`,
+      );
+    }
+    const now = current.get(r.ref);
+    if (now && (now.kind !== r.kind || now.length !== r.length)) {
+      out.push(
+        `${r.ref} changed in the keyring after this sandbox was created; the sandbox still has the old value. ` +
+          `Create a new sandbox to use the new one.`,
+      );
+    }
+  }
+  return out;
+}
