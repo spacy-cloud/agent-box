@@ -493,6 +493,17 @@ describe('secrets', () => {
     expect(await t.secrets.get('other-token')).toBe('typed-value');
     expect(tty.stdout + tty.stderr).not.toContain('typed-value');
     expect(tty.stderr).toContain('input hidden');
+    expect(tty.stdout).toContain('(11 characters)');
+
+    // A token pasted over two lines (as `claude setup-token` prints it) is stored whole.
+    const pasted = await run(t, ['secret', 'set', 'wrapped-token'], {
+      stdin: 'sk-ant-oat01-firsthalf\nsecondhalf\r',
+      tty: true,
+    });
+    expect(pasted.code, pasted.stderr).toBe(0);
+    expect(await t.secrets.get('wrapped-token')).toBe('sk-ant-oat01-firsthalfsecondhalf');
+    expect(pasted.stdout + pasted.stderr).not.toContain('firsthalf');
+    expect((await run(t, ['secret', 'rm', 'wrapped-token'])).code).toBe(0);
 
     const ls = await run(t, ['secret', 'ls', '--json']);
     expect(ls.json.data.refs).toEqual(['github-token', 'other-token']);

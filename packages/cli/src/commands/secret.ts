@@ -18,7 +18,12 @@ export function registerSecret(program: Command, cli: Cli): void {
       const value = await cli.readSecret(`value for ${ref} (input hidden): `);
       if (value === '') throw invalid('empty secret; nothing stored');
       await rt.secretStore.set(ref, value);
-      cli.success({ ref, stored: true }, () => `stored ${ref} in the keyring`);
+      // The length (never the value) shows a truncated paste at once.
+      const length = [...value].length;
+      cli.success(
+        { ref, stored: true, length },
+        () => `stored ${ref} in the keyring (${length} characters)`,
+      );
     });
 
   s.command('ls')

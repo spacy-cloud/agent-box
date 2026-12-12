@@ -165,7 +165,7 @@ start it; an agent cannot (the MCP server has no tool for it, and `startAgent` i
 
 ```bash
 claude setup-token                          # on your machine: prints a long-lived token for your subscription
-abox secret set claude-code-oauth-token     # paste it; it goes into your keyring
+abox secret set claude-code-oauth-token     # paste it (both lines if it wraps); it goes into your keyring
 ```
 
 **Each time:**
