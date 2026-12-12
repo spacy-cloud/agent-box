@@ -1,5 +1,5 @@
-// The abox logo mark as embedded PNGs (generated from docs/assets/logo-mark.png, recoloured to the marker violet
-// #9465be of the spacy.cloud style framework), so the main process needs no image files at run time.
+// The abox logo mark as embedded PNGs (generated from docs/assets/logo-mark.png, in the marker violet #9465be of
+// the spacy.cloud style framework), so the main process needs no image files at run time.
 
 /** 64x64 window icon. */
 export const WINDOW_ICON_PNG =
