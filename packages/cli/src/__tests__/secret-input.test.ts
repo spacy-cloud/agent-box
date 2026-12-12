@@ -54,6 +54,28 @@ describe('secretInput', () => {
     expect(feed('ab\u001b[Dc\u001bOP\u001b[3~d\r')).toEqual({ step: 'done', value: 'abcd' });
   });
 
+  it('a control key right after a lone Escape still counts', () => {
+    expect(feed('ab', '\u001b', '\r')).toEqual({ step: 'done', value: 'ab' });
+    expect(feed('ab', '\u001b', '\u0003')).toEqual({ step: 'cancel', value: 'ab' });
+    expect(feed('ab', '\u001b\u001b[D', 'c\r')).toEqual({ step: 'done', value: 'abc' });
+    expect(feed('ab\u001b[[Ac\r')).toEqual({ step: 'done', value: 'abc' });
+  });
+
+  it('a join after backspace still drops the spaces before the break', () => {
+    expect(feed('ab x\u007f\ncd', '\r')).toEqual({ step: 'done', value: 'abcd' });
+  });
+
+  it('a paste of 20,000 lines is joined in linear time', () => {
+    const lines = Array.from({ length: 20000 }, () => 'y'.repeat(50)).join('\n');
+    const started = Date.now();
+    expect(feed(`\u001b[200~${lines}\u001b[201~`, '\r').value.length).toBe(20000 * 50);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it('backspace removes a whole emoji', () => {
+    expect(feed('a\u{1F600}\u007f\r')).toEqual({ step: 'done', value: 'a' });
+  });
+
   it('backspace removes the last character; Ctrl-C cancels, Ctrl-D ends', () => {
     expect(feed('abx\u007fc\r')).toEqual({ step: 'done', value: 'abc' });
     expect(feed('abc\b\r')).toEqual({ step: 'done', value: 'ab' });

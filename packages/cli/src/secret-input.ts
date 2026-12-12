@@ -28,12 +28,16 @@ function textFollows(chars: string[], from: number): boolean {
   for (let i = from; i < chars.length; i++) {
     const ch = chars[i]!;
     if (ch === '\u001b') {
-      // Skip ESC [ params final, ESC O x, or ESC x.
+      // Skip ESC [ params final, ESC [ [ x, ESC O x, or ESC x; a control character after ESC
+      // is not part of the sequence.
+      const next = chars[i + 1];
+      if (next === undefined || next < ' ') continue;
       i++;
-      if (chars[i] === '[') {
+      if (next === '[') {
         i++;
-        while (i < chars.length && chars[i]! >= ' ' && chars[i]! <= '?') i++;
-      } else if (chars[i] === 'O') i++;
+        if (chars[i] === '[') i++;
+        else while (i < chars.length && chars[i]! >= ' ' && chars[i]! <= '?') i++;
+      } else if (next === 'O') i++;
       continue;
     }
     if (ch >= ' ' && ch !== '\u007f') return true;
@@ -45,11 +49,14 @@ export function secretInput(): SecretInput {
   let value = '';
   let inPaste = false;
   let skipIndent = false;
+  // Spaces and tabs at the end of value (counted, so a join does not have to read the string).
+  let trailing = 0;
   // Escape sequence being read: undefined = none; otherwise the characters after ESC so far.
   let escape: string | undefined;
 
   const joinLines = (): void => {
-    value = value.replace(/[ \t]+$/, '');
+    if (trailing > 0) value = value.slice(0, value.length - trailing);
+    trailing = 0;
     skipIndent = true;
   };
 
@@ -64,9 +71,16 @@ export function secretInput(): SecretInput {
       const chars = [...chunk];
       for (let i = 0; i < chars.length; i++) {
         const ch = chars[i]!;
+        if (escape !== undefined && ch < ' ') {
+          // A control key (Enter, Ctrl-C, another ESC) is not part of the sequence: it ends it
+          // and counts on its own.
+          endEscape('');
+        }
         if (escape !== undefined) {
           const seq = escape + ch;
-          if (seq === '[' || seq === 'O') escape = seq;
+          if (seq === '[' || seq === 'O' || seq === '[[') escape = seq;
+          else if (seq.startsWith('[['))
+            endEscape(''); // Linux console F1-F5: ESC [ [ x
           else if (seq.startsWith('[')) {
             // CSI: parameter and intermediate bytes, ended by a final byte @ to ~.
             if (ch >= '@' && ch <= '~' && seq.length > 1) endEscape(seq);
@@ -89,13 +103,22 @@ export function secretInput(): SecretInput {
         if (ch === '\u0004') return 'done';
         if (ch === '\u0003') return 'cancel';
         if (ch === '\u007f' || ch === '\b') {
-          value = value.slice(0, -1);
+          // One character, both halves of a surrogate pair (emoji) included.
+          const last = value.charCodeAt(value.length - 1);
+          value = value.slice(0, last >= 0xdc00 && last <= 0xdfff ? -2 : -1);
+          if (trailing > 0) trailing--;
+          else {
+            // Typed backspace (rare): count the spaces now at the end.
+            while (trailing < value.length && ' \t'.includes(value[value.length - 1 - trailing]!))
+              trailing++;
+          }
           continue;
         }
         if (ch < ' ') continue;
         if (skipIndent && (ch === ' ' || ch === '\t')) continue;
         skipIndent = false;
         value += ch;
+        trailing = ch === ' ' || ch === '\t' ? trailing + 1 : 0;
       }
       return 'more';
     },
