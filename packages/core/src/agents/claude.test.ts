@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type AgentSandboxFacts,
   checkClaudeBypass,
+  claudeAuthFingerprint,
   claudeAuthShape,
   claudeAuthWarnings,
   claudeArgv,
@@ -303,5 +304,39 @@ describe('claudeAuthShape / claudeAuthWarnings', () => {
     expect(
       claudeAuthWarnings(r, new Map([[r[0]!.ref, claudeAuthShape(OAUTH.slice(1))]])),
     ).toHaveLength(1);
+  });
+});
+
+describe('claudeAuthFingerprint', () => {
+  const OAUTH = `sk-ant-oat01-${'a'.repeat(95)}`;
+  const RENEWED = `sk-ant-oat01-${'c'.repeat(95)}`;
+
+  it('depends on value and salt, and holds no part of the value', () => {
+    const fp = claudeAuthFingerprint(OAUTH, 'salt-1');
+    expect(fp).toMatch(/^[0-9a-f]{32}$/);
+    expect(claudeAuthFingerprint(OAUTH, 'salt-1')).toBe(fp);
+    expect(claudeAuthFingerprint(OAUTH, 'salt-2')).not.toBe(fp);
+    expect(claudeAuthFingerprint(RENEWED, 'salt-1')).not.toBe(fp);
+  });
+
+  it('notices a renewed token of the same kind and length', () => {
+    const r = [
+      {
+        ref: 'claude-code-oauth-token',
+        env: 'CLAUDE_CODE_OAUTH_TOKEN',
+        ...claudeAuthShape(OAUTH),
+        salt: 's',
+        fingerprint: claudeAuthFingerprint(OAUTH, 's'),
+      },
+    ];
+    const same = { ...claudeAuthShape(OAUTH), fingerprint: claudeAuthFingerprint(OAUTH, 's') };
+    const renewed = {
+      ...claudeAuthShape(RENEWED),
+      fingerprint: claudeAuthFingerprint(RENEWED, 's'),
+    };
+    expect(claudeAuthWarnings(r, new Map([[r[0]!.ref, same]]))).toEqual([]);
+    expect(claudeAuthWarnings(r, new Map([[r[0]!.ref, renewed]]))[0]).toContain(
+      'changed in the keyring',
+    );
   });
 });

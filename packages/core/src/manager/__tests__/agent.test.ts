@@ -345,6 +345,19 @@ describe('the login the sandbox got (token warnings)', () => {
     expect((await a.checkAgent(HUMAN, fresh, 'claude')).warnings).toBeUndefined();
   });
 
+  it('notices a renewed token of the same kind and length, and keeps only a salted fingerprint', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    const renewed = `sk-ant-oat01-${'r'.repeat(95)}`;
+    await env.secrets.set!('claude-code-oauth-token', renewed);
+    const w = (await a.checkAgent(HUMAN, id, 'claude')).warnings ?? [];
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('changed in the keyring');
+    const view = JSON.stringify(await a.inspectSandbox(HUMAN, id));
+    expect(view).not.toContain(TOKEN.slice(13, 30));
+    expect(view).not.toContain(renewed.slice(13, 30));
+  });
+
   it('follows the env mapping in config.yaml (an API key as ANTHROPIC_API_KEY is fine)', async () => {
     const config = parseConfig(
       'secrets:\n  claude-code-oauth-token:\n    env: ANTHROPIC_API_KEY\n',

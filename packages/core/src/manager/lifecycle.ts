@@ -1,5 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
-import { CLAUDE_AUTH_ENVS, type ClaudeAuthRecord, claudeAuthShape } from '../agents/claude.js';
+import {
+  CLAUDE_AUTH_ENVS,
+  type ClaudeAuthRecord,
+  claudeAuthFingerprint,
+  claudeAuthShape,
+} from '../agents/claude.js';
 import { AboxError, isAboxError } from '../errors.js';
 import type { SandboxProvider } from '../provider.js';
 import { hashJson } from '../state/canonical.js';
@@ -933,13 +939,22 @@ export async function createSandbox(
       }
       injections = await buildProxyInjections(template.secrets, I.secretStore, I.config.secrets);
       envSecrets = await buildEnvSecrets(template.secrets, I.secretStore, I.config.secrets);
-      // Kind and length (never the value) of the login Claude Code would read, for `abox agent`.
+      // Kind, length and salted fingerprint (never the value) of the login Claude Code would read,
+      // for the warnings of `abox agent`.
       for (const s of template.secrets) {
         if (s.inject !== 'env') continue;
         const env = I.config.secrets?.[s.ref]?.env ?? envNameFor(s.ref);
         const v = envSecrets[env];
-        if (v !== undefined && (CLAUDE_AUTH_ENVS as readonly string[]).includes(env))
-          claudeAuth.push({ ref: s.ref, env, ...claudeAuthShape(v) });
+        if (v !== undefined && (CLAUDE_AUTH_ENVS as readonly string[]).includes(env)) {
+          const salt = randomBytes(16).toString('hex');
+          claudeAuth.push({
+            ref: s.ref,
+            env,
+            ...claudeAuthShape(v),
+            salt,
+            fingerprint: claudeAuthFingerprint(v, salt),
+          });
+        }
       }
       files = await buildFileSecrets(template.secrets, I.secretStore);
       I.noteSecrets([

@@ -423,7 +423,7 @@ function TerminalTab(props: { id: string; name: string; state: string; owner: st
       {run === 'claude'
         ? (mode?.warnings ?? []).slice(0, 5).map((w, i) => (
             <Banner key={i} tone="warn">
-              {safeInline(w, 400)}
+              {t('detail.terminal.claudeLogin', { warning: safeInline(w, 700) })}
             </Banner>
           ))
         : null}

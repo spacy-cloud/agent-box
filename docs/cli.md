@@ -591,15 +591,15 @@ abox secret, non-root user); otherwise in normal mode, and one line says which c
 | `sandbox` | sandbox id or name; without it a new sandbox is created from `claude-code` |
 | `args`    | arguments for `claude`, after `--` (permission options are refused)        |
 
-| Option                   | Meaning                                                                                                          |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `--no-bypass`            | normal mode with prompts even when bypass mode is allowed                                                        |
-| `--check`                | only say whether bypass mode would be on and why not; starts nothing (`--json`: `{bypass, condition?, reason?}`) |
-| `-w, --workspace <path>` | new sandbox: the project directory (default: an empty workspace)                                                 |
-| `--mode <mode>`          | new sandbox: how the workspace is delivered (default: the template's `worktree`)                                 |
-| `--template <name>`      | new sandbox: the template (default `claude-code`)                                                                |
-| `--name <name>`          | new sandbox: its name                                                                                            |
-| `-y, --yes`              | new sandbox: confirm the token secret and risky settings without asking                                          |
+| Option                   | Meaning                                                                                                                     |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `--no-bypass`            | normal mode with prompts even when bypass mode is allowed                                                                   |
+| `--check`                | only say whether bypass mode would be on and why not; starts nothing (`--json`: `{bypass, condition?, reason?, warnings?}`) |
+| `-w, --workspace <path>` | new sandbox: the project directory (default: an empty workspace)                                                            |
+| `--mode <mode>`          | new sandbox: how the workspace is delivered (default: the template's `worktree`)                                            |
+| `--template <name>`      | new sandbox: the template (default `claude-code`)                                                                           |
+| `--name <name>`          | new sandbox: its name                                                                                                       |
+| `-y, --yes`              | new sandbox: confirm the token secret and risky settings without asking                                                     |
 
 ### `abox cp`
 

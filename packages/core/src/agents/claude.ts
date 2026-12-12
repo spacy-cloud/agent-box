@@ -7,6 +7,7 @@
  * abox never weakens a sandbox to make bypass possible: a failed condition only means that
  * Claude starts in its normal mode, with prompts, and the human is told which condition failed.
  */
+import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { domainCovered } from '../policy/domains.js';
 import type {
@@ -329,6 +330,25 @@ export interface ClaudeAuthShape {
 export interface ClaudeAuthRecord extends ClaudeAuthShape {
   ref: string;
   env: string;
+  /**
+   * Random per sandbox, and `claudeAuthFingerprint(value, salt)`: tells a renewed token of the same
+   * kind and length from the old one. Absent in records written before it was added.
+   */
+  salt?: string;
+  fingerprint?: string;
+}
+
+/** A keyring value now, as `claudeAuthWarnings` compares it with the record. */
+export interface ClaudeAuthCurrent extends ClaudeAuthShape {
+  fingerprint?: string;
+}
+
+/**
+ * Salted SHA-256 of a value, 128 bits in hex. Only ever stored for values that are long random
+ * tokens; it lets abox tell whether the keyring still holds what a sandbox got, nothing more.
+ */
+export function claudeAuthFingerprint(value: string, salt: string): string {
+  return createHash('sha256').update(salt).update('\0').update(value).digest('hex').slice(0, 32);
 }
 
 /** Tokens from `claude setup-token` are longer than this; a shorter one was cut off when pasted. */
@@ -345,12 +365,12 @@ export function claudeAuthShape(value: string): ClaudeAuthShape {
 
 /**
  * Warnings about the login a sandbox got at create (`recorded`), and about the keyring value now
- * (`current`, by ref; absent when it cannot be read). Only kinds and lengths are compared: abox does
- * not keep the value. Empty when nothing looks wrong or nothing was recorded (older sandboxes).
+ * (`current`, by ref; absent when it cannot be read). Compared by salted fingerprint where the
+ * record has one, otherwise by kind and length: abox does not keep the value. Empty when nothing looks wrong or nothing was recorded (older sandboxes).
  */
 export function claudeAuthWarnings(
   recorded: readonly ClaudeAuthRecord[] | undefined,
-  current: ReadonlyMap<string, ClaudeAuthShape> = new Map(),
+  current: ReadonlyMap<string, ClaudeAuthCurrent> = new Map(),
 ): string[] {
   const out: string[] = [];
   for (const r of recorded ?? []) {
@@ -381,7 +401,12 @@ export function claudeAuthWarnings(
       );
     }
     const now = current.get(r.ref);
-    if (now && (now.kind !== r.kind || now.length !== r.length)) {
+    const changed =
+      now !== undefined &&
+      (r.fingerprint !== undefined && now.fingerprint !== undefined
+        ? now.fingerprint !== r.fingerprint
+        : now.kind !== r.kind || now.length !== r.length);
+    if (changed) {
       out.push(
         `${r.ref} changed in the keyring after this sandbox was created; the sandbox still has the old value. ` +
           `Create a new sandbox to use the new one.`,

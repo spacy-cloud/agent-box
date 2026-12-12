@@ -3,6 +3,7 @@ import { parse as parseYaml, YAMLParseError } from 'yaml';
 import { z } from 'zod';
 import { AboxError } from '../errors.js';
 import type { ErrorIssue } from '../errors.js';
+import { ENV_NAME_RE, FORBIDDEN_ENV } from '../secrets/inject.js';
 import { parseDuration } from '../template/schema.js';
 
 const MINUTE = 60_000;
@@ -26,8 +27,10 @@ const secretSchema = z.strictObject({
   /** Environment variable for `inject: env` (default: from the ref, `github-token` -> `GITHUB_TOKEN`). */
   env: z
     .string()
-    .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, {
-      error: 'secrets.<ref>.env must be an environment variable name',
+    .regex(ENV_NAME_RE, { error: 'secrets.<ref>.env must be an environment variable name' })
+    .refine((v) => !FORBIDDEN_ENV.test(v), {
+      error:
+        'secrets.<ref>.env must not be a variable that changes how programs start (PATH, LD_*, ...)',
     })
     .optional(),
 });

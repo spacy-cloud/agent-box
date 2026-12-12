@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
+import type { ClaudeAuthRecord } from '../agents/claude.js';
 import { AboxError } from '../errors.js';
 import type { ErrorIssue } from '../errors.js';
 import type { AboxConfig } from '../config/config.js';
@@ -106,15 +107,11 @@ export interface StoredEffective {
   /** The sandbox user as the template defined it (absent for sandboxes created before it was recorded). */
   user?: { name: string; uid: number; sudo: boolean };
   /**
-   * Kind and length of each secret Claude Code reads its login from (never the value; the key avoids
-   * the words the state layer redacts). Absent for sandboxes created before it was recorded.
+   * Kind, length and salted fingerprint of each secret Claude Code reads its login from (never the
+   * value; the key avoids the words the state layer redacts). Absent for sandboxes created before it
+   * was recorded.
    */
-  claudeAuth?: Array<{
-    ref: string;
-    env: string;
-    kind: 'oauth' | 'api-key' | 'other';
-    length: number;
-  }>;
+  claudeAuth?: ClaudeAuthRecord[];
 }
 
 /**

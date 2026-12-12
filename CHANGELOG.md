@@ -13,7 +13,9 @@ release. Nothing has been released yet.
 - `abox agent claude` warns about the login a sandbox got: an API key passed as `CLAUDE_CODE_OAUTH_TOKEN` (or a
   token from `claude setup-token` passed as `ANTHROPIC_API_KEY`), a value of neither kind, a token cut off when
   pasted (shorter than 100 characters), and a keyring value that changed after the sandbox was created. abox records
-  only kind and length at create (`effective.claudeAuth`), never the value; the warnings appear at start, with
+  only kind, length and a salted SHA-256 fingerprint at create (`effective.claudeAuth`), never the value, so a
+  renewed token of the same length is noticed too; reading the keyring for the comparison can bring up its unlock
+  dialog; the warnings appear at start, with
   `--check`, in `--json` (`warnings`), in the app's banner and in the `agent.start` audit entry.
 - Claude Code inside a sandbox (#55): `abox agent claude [<sandbox>] [-- <claude args>]` and a **Start Claude**
   button in the app's terminal tab start Claude Code in a sandbox, by a human only (`startAgent` / `checkAgent`

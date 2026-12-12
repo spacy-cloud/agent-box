@@ -12,8 +12,9 @@ import {
   type AgentKind,
   type AgentSandboxFacts,
   type BypassDecision,
-  type ClaudeAuthShape,
+  type ClaudeAuthCurrent,
   checkClaudeBypass,
+  claudeAuthFingerprint,
   claudeAuthShape,
   claudeAuthWarnings,
   claudeArgv,
@@ -68,16 +69,21 @@ export function agentFacts(I: Internals, rec: SandboxRecord): AgentSandboxFacts 
 
 /**
  * Warnings about the login the sandbox got at create (wrong kind of token, cut off, changed in the
- * keyring since). Compares kinds and lengths only; never returns or keeps a value.
+ * keyring since). Compares kinds, lengths and salted fingerprints; never returns or keeps a value.
  */
 async function authWarnings(I: Internals, rec: SandboxRecord): Promise<string[]> {
   const recorded = (rec.effective as StoredEffective | null)?.claudeAuth;
   if (!recorded || recorded.length === 0) return [];
-  const current = new Map<string, ClaudeAuthShape>();
+  const current = new Map<string, ClaudeAuthCurrent>();
   for (const r of recorded) {
     try {
       const v = await I.secretStore.get(r.ref);
-      if (v) current.set(r.ref, claudeAuthShape(v));
+      if (v) {
+        current.set(r.ref, {
+          ...claudeAuthShape(v),
+          ...(r.salt ? { fingerprint: claudeAuthFingerprint(v, r.salt) } : {}),
+        });
+      }
     } catch {
       /* keyring locked or unavailable: compare with nothing */
     }
