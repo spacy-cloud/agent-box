@@ -227,3 +227,30 @@ test('the template toolbar keeps its rarely used actions in a menu', async () =>
     await app.close();
   }
 });
+
+test('the window itself never scrolls: only the content area does, also on a long page in a small window', async () => {
+  const { app, page } = await launchGui(h);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1200, 600));
+  await nav(page)
+    .getByRole('button', { name: /Einstellungen/ })
+    .click();
+  await expect(page.getByRole('heading', { name: 'Einstellungen', level: 1 })).toBeVisible();
+  // the page is longer than the window (the content area scrolls), the document is not
+  const sizes = await page.evaluate(() => ({
+    doc: document.scrollingElement!.scrollHeight - document.scrollingElement!.clientHeight,
+    content: document.querySelector('.content')!.scrollHeight - innerHeight,
+  }));
+  expect(sizes.content).toBeGreaterThan(0);
+  expect(sizes.doc).toBe(0);
+  // the wheel scrolls the content to its end; more wheel does not move the window (the bug after "?")
+  await page.mouse.move(800, 300);
+  await page.mouse.wheel(0, 5000);
+  await page.getByRole('button', { name: 'Tastenkürzel' }).click();
+  await page.keyboard.press('Escape');
+  await page.mouse.move(800, 300);
+  await page.mouse.wheel(0, 2000);
+  await expect.poll(() => page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
+  expect(await page.evaluate(() => document.querySelector('.content')!.scrollTop)).toBeGreaterThan(
+    0,
+  );
+});
