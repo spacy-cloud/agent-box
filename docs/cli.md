@@ -1541,4 +1541,8 @@ log <id> --denied", allow with "abox network allow <id> <domain>"`); with `--jso
   meanwhile, and is audited (`setup.apply`, `setup.uninstall`). Agents cannot call it.
 - **`abox host`**, **`abox ssh`**: see [hosts and SSH](hosts-ssh.md).
 - **`abox secret set <ref>`** reads the value from standard input or a hidden prompt, never from
-  an argument. It needs a Secret Service (GNOME Keyring, KWallet) and the `secret-tool` program.
+  an argument. At the prompt, a value pasted over several lines is joined into one (long tokens are
+  often copied wrapped), spaces at both ends are dropped, and the command prints the stored length;
+  check it against the token. A multi-line secret such as a key file goes in through standard input
+  (`abox secret set ref < file`). It needs a Secret Service (GNOME Keyring, KWallet) and the
+  `secret-tool` program.

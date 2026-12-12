@@ -590,6 +590,11 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 - `config.yaml` refused `secrets.<ref>.env`, the documented way to give a secret another environment variable (for
   example an API key as `ANTHROPIC_API_KEY` for the `claude-code` template); the injection code already supported it.
+- `abox secret set` at the hidden prompt stopped at the first line break, so a token pasted over two lines (as
+  `claude setup-token` prints it) was stored cut off and rejected with 401. A line break inside a paste now joins
+  the lines (bracketed paste, or more text after the break in the same chunk), escape sequences such as arrow keys
+  no longer end up in the value, whitespace at both ends is dropped, and the command reports the stored length
+  (never the value).
 - `reownArchive` (handing a directory to another numeric user) stalled on a symlink entry without target with
   tar-stream 3.3, which reads such a target from the entry body; the entry is now ended and written with an empty
   target, which extraction refuses as before.
