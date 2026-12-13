@@ -681,6 +681,17 @@ export async function extractArchiveSafe(
       await fs.chmod(d.p, d.mode);
       if (d.mtime) await fs.utimes(d.p, d.mtime, d.mtime);
     }
+  } catch (e) {
+    // A refused archive leaves no link behind: one that was fine on its own can lead out of the
+    // destination together with another (`t -> s/..`, `s -> d/sub`), and the final check over all
+    // links did not run. Files stay; links are only removed where abox made them.
+    if (!preserveLinks) {
+      for (const l of links) {
+        const st = await lstatOrUndefined(l.target);
+        if (st?.isSymbolicLink()) await fs.unlink(l.target).catch(() => undefined);
+      }
+    }
+    throw e;
   } finally {
     await gen.return(undefined).catch(() => undefined);
   }
