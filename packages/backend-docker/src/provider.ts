@@ -117,6 +117,7 @@ import {
   defaultProxyAssets,
   ensureProxyImage,
   parseProxyLine,
+  proxyConfigHas,
   proxyConfigJson,
   type ProxyAssets,
 } from './proxy.js';
@@ -1691,7 +1692,7 @@ export class DockerProvider implements SandboxProvider {
     // Config contains secret header values: placed as a file before start, never env/labels.
     await this.writeProxyConfig(
       created.id,
-      Buffer.from(proxyConfigJson(spec.network, this.proxyHostNetworks())),
+      Buffer.from(proxyConfigJson(spec.network, { hostNetworks: this.proxyHostNetworks() })),
     );
     await this.startProxy(created.id);
     return { network: intName, proxyId: created.id };
@@ -1787,7 +1788,11 @@ export class DockerProvider implements SandboxProvider {
       }
       const pc = this.docker.getContainer(pid);
       const old = (await getFile(pc, PROXY_CONFIG_PATH, MiB)).data;
-      const next = Buffer.from(proxyConfigJson(network, this.proxyHostNetworks()));
+      // A proxy of an older abox has no `hostNetworks` in its config, and its runtime rejects the key.
+      const legacy = !proxyConfigHas(old, 'hostNetworks');
+      const next = Buffer.from(
+        proxyConfigJson(network, { hostNetworks: legacy ? null : this.proxyHostNetworks() }),
+      );
       await this.writeProxyConfig(pid, next);
       if (!(await pc.inspect()).State.Running) return; // `start` brings it up with the new config
       try {

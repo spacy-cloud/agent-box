@@ -209,6 +209,11 @@ and the networks they sit in, are refused as well, also when they are public: ot
 address of the host would reach services that listen on all of its interfaces. The list is taken when
 the proxy configuration is written (at creation and on a rule change). For Docker it is known only for
 a local engine; a remote engine's own public addresses are not on it (unverified on a real SSH host).
+The networks include the host's on-link prefix: on a cloud machine with a large public subnet, other
+customers' servers in that subnet are refused too (re-allow them with an exception). Not covered: the
+public address of a router in front of the host (hairpin NAT) and addresses past the first 1024
+entries (the host's own addresses come first). A sandbox created before this check keeps its proxy
+without the list until it is recreated.
 It checks the **resolved IP address**, not just the name, and connects to the address it checked, to
 defend against DNS rebinding and SSRF-style access. Exceptions are possible only per destination and
 with approval.

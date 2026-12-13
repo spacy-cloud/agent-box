@@ -43,17 +43,20 @@ export const MAX_HOST_NETWORKS = 1024;
 export function hostNetworks(
   interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
 ): string[] {
-  const out = new Set<string>();
+  // The addresses themselves first: past MAX_HOST_NETWORKS entries the rest is left out, and an
+  // address of the host matters more than its neighbours on a prefix.
+  const addresses = new Set<string>();
+  const prefixes = new Set<string>();
   for (const list of Object.values(interfaces)) {
     for (const info of list ?? []) {
       if (info.internal) continue;
       const address = info.address.split('%')[0] ?? info.address;
       if (isBlockedAddress(address)) continue;
-      out.add(`${address}/${info.family === 'IPv4' ? 32 : 128}`);
-      if (info.cidr) out.add(info.cidr.split('%')[0] ?? info.cidr);
+      addresses.add(`${address}/${info.family === 'IPv4' ? 32 : 128}`);
+      if (info.cidr) prefixes.add(info.cidr.split('%')[0] ?? info.cidr);
     }
   }
-  return [...out].slice(0, MAX_HOST_NETWORKS);
+  return [...new Set([...addresses, ...prefixes])].slice(0, MAX_HOST_NETWORKS);
 }
 
 /**

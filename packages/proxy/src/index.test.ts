@@ -64,7 +64,16 @@ describe('hostNetworks', () => {
         wlan0: [info('192.168.1.20', 'IPv4', '192.168.1.20/24')],
         docker0: [info('172.17.0.1', 'IPv4', '172.17.0.1/16')],
       }),
-    ).toEqual(['203.0.113.7/32', '203.0.113.7/24', '2001:db8:1::5/128', '2001:db8:1::5/64']);
+    ).toEqual(['203.0.113.7/32', '2001:db8:1::5/128', '203.0.113.7/24', '2001:db8:1::5/64']);
+  });
+
+  it('puts the addresses before the prefixes, so a cap never drops an address for a prefix', () => {
+    const many = Array.from({ length: 900 }, (_, i) =>
+      info(`198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`, 'IPv4', `198.51.${i}.0/24`),
+    );
+    const list = hostNetworks({ eth0: many });
+    expect(list).toHaveLength(1024);
+    expect(list.slice(0, 900).every((c) => c.endsWith('/32'))).toBe(true);
   });
 
   it('keeps the address when the prefix is unknown and caps the list', () => {

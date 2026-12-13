@@ -153,16 +153,34 @@ export async function ensureProxyImage(
   return tag;
 }
 
-/** The JSON the proxy reads from `/etc/abox-proxy/config.json`. Contains secrets: file only. */
-export function proxyConfigJson(net: NetworkSpec, hostNetworks: readonly string[] = []): string {
+/**
+ * The JSON the proxy reads from `/etc/abox-proxy/config.json`. Contains secrets: file only.
+ * `hostNetworks: null` is for a proxy container of an older abox whose runtime does not know the
+ * key (it rejects unknown keys); such a proxy does without it until the sandbox is recreated.
+ */
+export function proxyConfigJson(
+  net: NetworkSpec,
+  opts: { hostNetworks?: readonly string[] | null } = {},
+): string {
+  const hostNetworks = opts.hostNetworks === undefined ? [] : opts.hostNetworks;
   return JSON.stringify({
     listen: { host: '0.0.0.0', port: PROXY_PORT },
     allow: net.allow,
     blockPrivate: net.blockPrivate,
     privateExceptions: net.privateExceptions,
-    hostNetworks,
+    ...(hostNetworks !== null ? { hostNetworks } : {}),
     injections: net.injections.map((i) => ({ host: i.host, header: i.header, value: i.value })),
   });
+}
+
+/** Whether a proxy config (as read from the container) has a top-level key. */
+export function proxyConfigHas(config: Buffer | string, key: string): boolean {
+  try {
+    const v = JSON.parse(config.toString()) as unknown;
+    return typeof v === 'object' && v !== null && Object.hasOwn(v, key);
+  } catch {
+    return false;
+  }
 }
 
 export interface ProxyLogEvent {
