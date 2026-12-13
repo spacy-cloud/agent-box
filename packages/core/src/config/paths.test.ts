@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ensureDirs, resolvePaths } from './paths.js';
+import { ensureDirs, resolvePaths, configOverride } from './paths.js';
 
 const tmp: string[] = [];
 afterEach(() => {
@@ -63,5 +63,26 @@ describe('ensureDirs', () => {
     ]) {
       expect(statSync(d).mode & 0o777).toBe(0o700);
     }
+  });
+});
+
+describe('configOverride', () => {
+  const home = '/home/u';
+  it('is undefined for the default location', () => {
+    expect(configOverride({ HOME: home })).toBeUndefined();
+    expect(configOverride({ HOME: home, XDG_CONFIG_HOME: `${home}/.config` })).toBeUndefined();
+    expect(configOverride({ HOME: home, ABOX_HOME: '  ' })).toBeUndefined();
+  });
+  it('names the directory, the default and the variable that moved it', () => {
+    expect(configOverride({ HOME: home, ABOX_HOME: '/tmp/x' })).toEqual({
+      configDir: '/tmp/x/config',
+      defaultConfigDir: `${home}/.config/abox`,
+      vars: ['ABOX_HOME'],
+    });
+    expect(configOverride({ HOME: home, XDG_CONFIG_HOME: '/srv/cfg' })).toEqual({
+      configDir: '/srv/cfg/abox',
+      defaultConfigDir: `${home}/.config/abox`,
+      vars: ['XDG_CONFIG_HOME'],
+    });
   });
 });

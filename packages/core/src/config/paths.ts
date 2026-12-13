@@ -37,6 +37,26 @@ function homeOf(env: NodeJS.ProcessEnv): string {
   return env['HOME'] && isAbsolute(env['HOME']) ? env['HOME'] : homedir();
 }
 
+/** Environment variables that move the abox configuration away from the default. */
+const CONFIG_OVERRIDES = ['ABOX_HOME', 'XDG_CONFIG_HOME'] as const;
+
+/**
+ * When `env` puts the configuration (policy, tokens, hosts) somewhere else than it would be
+ * without `ABOX_HOME` / `XDG_CONFIG_HOME`: the directory used, the default one and the
+ * variables responsible. `undefined` when they are the same. Pure.
+ */
+export function configOverride(
+  env: NodeJS.ProcessEnv = process.env,
+): { configDir: string; defaultConfigDir: string; vars: string[] } | undefined {
+  const plain: NodeJS.ProcessEnv = { ...env };
+  for (const v of CONFIG_OVERRIDES) delete plain[v];
+  const configDir = resolvePaths(env).configDir;
+  const defaultConfigDir = resolvePaths(plain).configDir;
+  if (configDir === defaultConfigDir) return undefined;
+  const vars = CONFIG_OVERRIDES.filter((v) => (env[v] ?? '').trim() !== '');
+  return { configDir, defaultConfigDir, vars };
+}
+
 /**
  * Resolve all abox paths (pure; does not touch the filesystem).
  *

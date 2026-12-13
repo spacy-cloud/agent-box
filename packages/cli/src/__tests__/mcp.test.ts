@@ -47,6 +47,21 @@ describe('abox mcp serve', () => {
     expect(r.stdout).toBe(''); // stdout belongs to the protocol
   });
 
+  it('says on stderr when ABOX_HOME or XDG_CONFIG_HOME move the configuration', async () => {
+    const r = await run(t, ['mcp', 'serve', '--agent', 'claude-code']);
+    expect(r.stderr).toContain(`using the configuration in ${t.env['ABOX_HOME']}/config`);
+    expect(r.stderr).toContain('set by ABOX_HOME');
+    expect(r.stdout).toBe('');
+    const xdg = await run(t, ['mcp', 'serve'], {
+      env: { ABOX_HOME: '', XDG_CONFIG_HOME: `${t.env['HOME']}/elsewhere` },
+    });
+    expect(xdg.stderr).toContain('set by XDG_CONFIG_HOME');
+    const plain = await run(t, ['mcp', 'serve'], {
+      env: { ABOX_HOME: '', XDG_CONFIG_HOME: `${t.env['HOME']}/.config` },
+    });
+    expect(plain.stderr).not.toContain('using the configuration');
+  });
+
   it('defaults to the "default" agent context', async () => {
     await run(t, ['mcp', 'serve']);
     expect(serveStdio.mock.calls[0]![0].contextId).toBe('default');

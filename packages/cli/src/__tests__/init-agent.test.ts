@@ -43,6 +43,15 @@ describe('abox init --agent: workspace roots of the built-in policy', () => {
     expect(text.stdout).not.toContain('"mcpServers"');
   });
 
+  it('the Orca entry reads the token from the environment, never a literal token', async () => {
+    const cwd = projectIn('projects', 'orca-app');
+    const r = await run(t, ['init', '--agent', 'orca', '--force'], { cwd });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toContain('"Authorization": "Bearer ${ABOX_MCP_TOKEN}"');
+    expect(r.stdout).toContain('Never write the token into a project file');
+    expect(r.stdout).not.toMatch(/Bearer (abox_|<token)/);
+  });
+
   it('a project inside a hidden home directory is refused whatever the roots', async () => {
     const cwd = projectIn('.cache', 'x');
     const r = await run(t, ['init', '--agent', 'cursor', '--json'], { cwd });
