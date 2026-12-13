@@ -197,6 +197,7 @@ limits:
   execTimeoutMs: 120000 # default command timeout
   approvalWaitMs: 30000 # how long an agent call waits for your decision
   approvalTtlMs: 900000 # how long a request / an approval stays valid (15 min)
+  maxSnapshotsPerSandbox: 10 # snapshot names an agent may keep of one sandbox (humans: no limit)
 logs:
   retentionDays: 3
 caches:

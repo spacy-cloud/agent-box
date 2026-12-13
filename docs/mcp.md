@@ -323,6 +323,7 @@ Besides tools the server offers:
 | output per stream, file read, log read                            | 64 KiB (`limits.execMaxOutputBytes`), reads up to four times that on request |
 | wait for your decision per call                                   | 30 s (`limits.approvalWaitMs`)                                               |
 | approval lifetime                                                 | 15 min (`limits.approvalTtlMs`)                                              |
+| snapshot names per sandbox (`sandbox_snapshot`)                   | 10 (`limits.maxSnapshotsPerSandbox`); reusing a name replaces that snapshot  |
 
 A call that exceeds the time limit returns `timeout`; the operation may still be running inside
 the sandbox (use `sandbox_inspect` or `sandbox_process_logs`).

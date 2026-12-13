@@ -779,6 +779,23 @@ export async function snapshotSandbox(
       hint: 'Export the result (sandbox_export) before risky steps instead, or use a backend with snapshots.',
     });
   }
+  // Snapshots outlive the sandbox and only a human can remove them: an agent gets a fixed number.
+  const max = I.config.limits.maxSnapshotsPerSandbox;
+  const names = new Set(I.state.snapshots.list(id).map((s) => s.name));
+  if (ctx.kind !== 'human' && names.size >= max && !names.has(name)) {
+    I.audit(ctx.owner, 'sandbox.snapshot', {
+      sandboxId: id,
+      decision: 'deny',
+      details: { name, reason: 'snapshot limit' },
+    });
+    throw new AboxError(
+      'policy_denied',
+      `this sandbox already has ${names.size} snapshots (at most ${max} for an agent)`,
+      {
+        hint: 'Reuse the name of an existing snapshot to replace it, or ask a human to remove some with "abox snapshot rm".',
+      },
+    );
+  }
   const snapshotId = await provider.snapshot(id, name);
   I.state.snapshots.add({ sandboxId: id, snapshotId, name });
   I.audit(ctx.owner, 'sandbox.snapshot', {
