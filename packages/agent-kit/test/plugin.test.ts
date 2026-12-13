@@ -245,7 +245,14 @@ describe('agent-kit plugin', () => {
         encoding: 'utf8',
         timeout: 5000,
       });
-    const bash = (command: string) => ({ tool_name: 'Bash', tool_input: { command } });
+    // shaped like the input Claude Code sends (other fields around tool_input)
+    const bash = (command: string) => ({
+      session_id: 's1',
+      cwd: '/home/u/proj',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      tool_input: { command, description: 'Run abox approvals approve in a test' },
+    });
 
     it('is wired as PreToolUse on Bash and the file tools, and the script is executable', () => {
       const hooks = readJson(join(root, 'hooks', 'hooks.json')) as {
@@ -282,6 +289,20 @@ describe('agent-kit plugin', () => {
       ['abox ls | grep approvals', false],
       ['git commit -m "approvals approve flow"', false],
       ['cat docs/policy.yaml', false],
+      ['abox host trust build-box', true],
+      ['abox host add gpu --ssh me@gpu', true],
+      ['x=$(abox approvals approve 1b2c)', true],
+      ['sudo -E abox approvals approve 1b2c', true],
+      ['echo ok; abox approvals deny 1b2c', true],
+      ['abox run t -- ls\nabox create node-dev --yes', true],
+      ['abox run python-dev -qy -- pytest', true],
+      ['cp /tmp/p.yaml ~/.config/abox/policy.yaml', true],
+      ['git commit -m "docs: abox approvals approve needs a terminal"', false],
+      ['gh pr create --body "run abox approvals approve <id> yourself"', false],
+      ['grep -rn "abox approvals approve" docs/', false],
+      ['cat ~/.config/abox/policy.yaml', false],
+      ['abox run --template t -- apt-get install -y curl', false],
+      ['abox host ls', false],
     ])('"%s" is refused=%s', (command, refused) => {
       const r = call(bash(command));
       expect(r.status).toBe(0);
@@ -306,6 +327,26 @@ describe('agent-kit plugin', () => {
         tool_input: { file_path: '/home/u/proj/src/a.ts', old_string: 'a', new_string: 'b' },
       });
       expect(other.stdout).toBe('');
+    });
+
+    it('lets file tools write text that mentions the commands', () => {
+      const snippet = call({
+        tool_name: 'Write',
+        tool_input: {
+          file_path: '/home/u/proj/CLAUDE.md',
+          content: 'ask the human to run `abox approvals approve <approval_id>`; abox policy edit',
+        },
+      });
+      expect(snippet.stdout).toBe('');
+      const doc = call({
+        tool_name: 'Edit',
+        tool_input: {
+          file_path: '/home/u/proj/docs/cli.md',
+          old_string: 'x',
+          new_string: 'abox create t --yes and ~/.config/abox/policy.yaml',
+        },
+      });
+      expect(doc.stdout).toBe('');
     });
 
     it('is on by default and off with ABOX_HOOK_GUARD=0', () => {
