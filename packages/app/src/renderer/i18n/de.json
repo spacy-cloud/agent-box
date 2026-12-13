@@ -68,7 +68,7 @@
   "askpass.intro.info": "Die SSH-Sitzung zu {session} zeigt einen Hinweis, zum Beispiel: Sicherheitsschlüssel berühren.",
   "askpass.intro.refused": "Die SSH-Sitzung zu {session} wollte eine Host-Schlüssel-Frage stellen.",
   "askpass.intro.secret": "Die SSH-Sitzung zu {session} braucht eine Eingabe, zum Beispiel die Passphrase eines Schlüssels oder eine PIN.",
-  "askpass.keySecret": "Während der Anmeldung kann ein Server hier beliebigen Text zeigen, auch eine Frage, die wie die nach deinem Schlüssel aussieht. abox kann beides nicht unterscheiden. Gib die Passphrase oder PIN eines Schlüssels nur ein, wenn du diese Frage gerade erwartest, sonst brich ab.",
+  "askpass.keySecret": "Während der Anmeldung kann ein Server hier beliebigen Text zeigen, auch eine Frage, die wie die nach deinem Schlüssel aussieht. abox kann beides nicht unterscheiden. Gib eine Passphrase, PIN oder ein Passwort nur ein, wenn du diese Frage gerade erwartest, sonst brich ab.",
   "askpass.no": "Nein",
   "askpass.prompt": "Meldung von ssh (kann vom Server stammen)",
   "askpass.refused": "abox beantwortet Host-Schlüssel-Fragen nie hier. Host-Schlüssel werden in der Ansicht „Hosts“ am Fingerabdruck geprüft und bestätigt. Die Sitzung wurde abgebrochen.",

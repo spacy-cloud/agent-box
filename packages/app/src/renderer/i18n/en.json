@@ -68,7 +68,7 @@
   "askpass.intro.info": "The SSH session to {session} shows a notice, for example: touch your security key.",
   "askpass.intro.refused": "The SSH session to {session} wanted to ask a host key question.",
   "askpass.intro.secret": "The SSH session to {session} needs input, for example the passphrase of a key or a PIN.",
-  "askpass.keySecret": "A server can show any text here during the login, including a question that looks like the one for your key. abox cannot tell them apart. Only type a key passphrase or PIN if you expect that question now; otherwise cancel.",
+  "askpass.keySecret": "A server can show any text here during the login, including a question that looks like the one for your key. abox cannot tell them apart. Only type a passphrase, PIN or password if you expect that question now; otherwise cancel.",
   "askpass.no": "No",
   "askpass.prompt": "Message from ssh (may come from the server)",
   "askpass.refused": "abox never answers host key questions here. Host keys are checked by fingerprint and confirmed in the Hosts view. The session was aborted.",
