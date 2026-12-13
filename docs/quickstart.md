@@ -234,6 +234,8 @@ $ abox approvals deny 70918ad4-c657-457d-8065-4d6daa948f87 --note "not now"
 
 Properties worth knowing:
 
+- `approve` and `deny` need a terminal (or use the abox app): a script or an agent's shell tool
+  cannot decide.
 - An approval is **one-time** and **bound to the exact request** (template content and its base
   image, options, paths, network, resources) and to the current `policy.yaml`. Any change is a new
   decision.

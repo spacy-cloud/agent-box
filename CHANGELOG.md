@@ -420,6 +420,14 @@ export` leaves out ignored paths the sandbox created (`stats.ignored`).
 
 ### Changed
 
+- **`abox approvals approve` and `abox approvals deny` need a terminal.** Without one (a script, an agent's
+  shell tool) they decide nothing and exit with code 3, also with `--json`; `approve --yes` is no longer
+  accepted. Decide in a terminal or in the abox app. Scripts that approved with `--yes` must change. The
+  Claude Code plugin has a new guard hook (on by default, `ABOX_HOOK_GUARD=0` turns it off) that refuses admin
+  commands in Claude's Bash tool: `approvals approve|deny`, `policy edit`, `network allow`, `token create|revoke`,
+  `secret set|rm`, `create|run|agent --yes` and writes to `policy.yaml`. The threat model now says that
+  approvals do not bind an agent with a shell on the host as the same user ([security](docs/security.md#threat-model)).
+
 - GUI: new look from the spacy.cloud style framework ("data sheet"): paper and ink, lines instead of shadows,
   square corners, the framework's fonts (Archivo, IBM Plex Sans, IBM Plex Mono; bundled, SIL OFL 1.1) and one
   violet marker. The logo (app, window, tray, launcher and README) is violet. Layout, views and behaviour are unchanged;

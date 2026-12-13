@@ -27,6 +27,17 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 | MCP client       | Only as privileged as its agent context                           | A second process calls the local HTTP server        |
 | User             | Trusted, but makes mistakes                                       | Grants an overly broad approval in a hurry          |
 
+**Approvals bind agents that reach abox only through its MCP server.** abox cannot tell a person
+from another process of the same user: every `abox` command counts as you. An agent that also has
+a shell on the host as your user (a Bash tool, a terminal) is not contained by abox at all; it can
+change files, run programs and edit abox's own configuration directly. abox makes the obvious
+paths harder - `abox approvals approve` and `deny` need a terminal, the Claude Code plugin refuses
+admin commands in the agent's Bash tool (see [the guard hook](../packages/agent-kit/README.md)) -
+but that is a hurdle, not a boundary. Never put `abox` commands on an agent's allowlist of shell
+commands (for example `Bash(abox:*)`), and give an agent that should be bound by abox no other
+shell on the host. A real separation needs abox's policy and state under another user or behind a
+service, which abox does not offer yet.
+
 **Not in the model:** targeted attacks on the kernel or container runtime by skilled attackers
 (container escape). Only stronger isolation levels help against those, not the management
 software. See [Isolation levels](#isolation-levels).
@@ -897,6 +908,10 @@ of this documentation; it will be published per release alongside the changelog.
   the final component.
 - Approvals protect against agents, not against yourself: an overly broad `policy.yaml` or a hasty
   "Allow" remains your responsibility.
+- **Approvals do not protect against an agent with a host shell as your user** (see
+  [Threat model](#threat-model)). `abox approvals approve` and `deny` refuse to run without a
+  terminal, but a process that can open a pseudo terminal can answer the question; the guard hook
+  of the Claude Code plugin matches command text and is bypassed by hiding the words.
 - **Skills are not a boundary.** Nothing enforces what a skill says, and a trusted skill can still
   give bad advice; the sandbox limits are what protects the host. Skills are delivered on the VM
   backend by the same code path as other spec files, but no VM run with skills was made.

@@ -1,6 +1,6 @@
 # abox agent-kit (Claude Code plugin)
 
-Teaches Claude Code **when and how** to run risky work in local [abox](../../README.md) sandboxes. One install gives you the MCP wiring (`abox mcp serve`), a decision skill, five slash commands, an optional subagent, and an optional (disabled) reminder hook.
+Teaches Claude Code **when and how** to run risky work in local [abox](../../README.md) sandboxes. One install gives you the MCP wiring (`abox mcp serve`), a decision skill, five slash commands, an optional subagent, an optional (disabled) reminder hook and a guard hook against admin commands in Claude's Bash tool.
 
 Plugin name: `abox`. Version: 0.1.0. License: MIT.
 
@@ -60,6 +60,12 @@ When enabled and a command looks like a package install (`npm/pnpm/yarn/bun inst
 
 **This hook is a comfort feature, not a security boundary.** It matches text heuristically and is trivially bypassed. Isolation comes from running the command inside a sandbox. Note that the hook process is started for every Bash call even when disabled (it exits at once); to avoid that, disable the plugin hook via `/plugin` or remove `hooks/`.
 
+### The guard hook (on by default)
+
+`hooks/guard-abox-admin.sh` runs on `PreToolUse` for `Bash`, `Edit`, `MultiEdit`, `Write` and `NotebookEdit` and refuses (permission decision `deny`, with a reason Claude sees) calls that would decide or widen what Claude itself may do: `abox approvals approve|deny`, `abox policy edit`, `abox network allow`, `abox token create|revoke`, `abox secret set|rm`, `abox create|run|agent ... --yes`, and writing abox's `policy.yaml`. abox counts every `abox` command as you, so without the hook an agent with a Bash tool could run them in your name. Reading commands (`approvals ls/show`, `policy show`, `network log`) pass. Set `ABOX_HOOK_GUARD=0` in the environment Claude Code runs in to turn it off.
+
+**This hook is a hurdle, not a security boundary.** It matches command text and is bypassed by anything that hides the words (a script file, an alias). An agent with an unrestricted shell on the host as your user is not contained by abox; see [Threat model](../../docs/security.md#threat-model). Do not put `abox` commands on Claude's allowlist (`Bash(abox:*)`).
+
 ### When abox is not found (`check-abox`)
 
 `hooks/check-abox.sh` runs when a session starts and looks up `${ABOX_BIN:-abox}` (a name on the `PATH`, or a path to an executable file). If it is there, the hook prints nothing. If not, you get a notice such as "the 'abox' command was not found on the PATH of the environment Claude Code started in, so the abox MCP server (plugin:abox:abox) cannot start ...", and Claude is told that the sandbox tools are not available in this session, so it does not pretend otherwise and does not run untrusted code on the host without telling you. Fix it by installing abox or by setting `ABOX_BIN`, then restart Claude Code. The hook always exits 0; it takes a few milliseconds.
@@ -74,7 +80,7 @@ If you open a terminal in a sandbox that Claude owns (GUI terminal tab, `abox sh
 
 ## Plugin security note
 
-A Claude Code plugin runs with **your user rights**: its MCP server is a process on your machine, its hooks run shell commands, its skills steer Claude's behaviour. Review a plugin before installing it, as with any code. For this one, read `.mcp.json` (starts `abox mcp serve`), `hooks/` (one small POSIX script, inert by default), and the skill texts. The plugin gives Claude _no_ power over abox policy: the MCP server has no tool to change policy, grant approvals or take over other agents' sandboxes. Limits are enforced by abox, not by these instructions; the skills only make Claude use the sandbox well.
+A Claude Code plugin runs with **your user rights**: its MCP server is a process on your machine, its hooks run shell commands, its skills steer Claude's behaviour. Review a plugin before installing it, as with any code. For this one, read `.mcp.json` (starts `abox mcp serve`), `hooks/` (small POSIX scripts: the reminder is inert by default, the guard only refuses), and the skill texts. The plugin gives Claude _no_ power over abox policy: the MCP server has no tool to change policy, grant approvals or take over other agents' sandboxes. Limits are enforced by abox, not by these instructions; the skills only make Claude use the sandbox well.
 
 ## Verifying
 
@@ -84,7 +90,7 @@ claude plugin validate .                     # marketplace (repo root)
 pnpm vitest run packages/agent-kit           # structure tests
 ```
 
-The tests check: JSON files parse, every skill has `name`/`description`, descriptions are at most 250 characters, user-only skills are not model-invocable, every tool name used in skills/agent/snippets exists, the subagent is limited to abox tools plus `Read`, and the hook is executable, silent and fast without `ABOX_HOOK_WARN` and never blocks when enabled.
+The tests check: JSON files parse, every skill has `name`/`description`, descriptions are at most 250 characters, user-only skills are not model-invocable, every tool name used in skills/agent/snippets exists, the subagent is limited to abox tools plus `Read`, the reminder hook is executable, silent and fast without `ABOX_HOOK_WARN` and never blocks when enabled, and the guard hook refuses the admin commands and lets reading commands pass.
 
 ## Manual test scenarios for `use-sandbox`
 

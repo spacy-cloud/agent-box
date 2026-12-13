@@ -50,8 +50,11 @@ request.
 
 `abox approvals approve <id>` prints the same summary as `abox approvals show` (the exact request,
 why approval is needed, the risks and, for a project template that is not trusted yet, its review)
-and then asks `Approve <id>? [y/N]` on a terminal. Without a terminal, or with `--json`, it does
-nothing and exits with code 3 unless you pass `--yes`. `abox approvals deny` stays a single step.
+and then asks `Approve <id>? [y/N]` on a terminal. Approvals are decided by a person: without a
+terminal (a script, an agent's shell tool) `approve` and `deny` decide nothing and exit with code 3,
+also with `--json`; decide in the abox app instead. `--yes` is not accepted. With `--json` on a
+terminal the question goes to stderr and the result is JSON. `abox approvals deny` stays a single
+step.
 
 For a template with its own Dockerfile the review also lists the build context (the directory of
 the Dockerfile) with file sizes and shows the Dockerfile; against a trusted version the diff covers
@@ -839,22 +842,21 @@ Show everything about one approval before you decide
 
 `abox approvals approve [options] <id>`
 
-Approve a request (one-time, bound to the exact request); shows it first and asks
+Approve a request (one-time, bound to the exact request); shows it first and asks. Needs a terminal
 
 | Argument | Meaning     |
 | -------- | ----------- |
 | `id`     | approval id |
 
-| Option          | Meaning                                                              |
-| --------------- | -------------------------------------------------------------------- |
-| `--note <text>` | note stored with the decision                                        |
-| `-y, --yes`     | approve without asking (required without a terminal and with --json) |
+| Option          | Meaning                       |
+| --------------- | ----------------------------- |
+| `--note <text>` | note stored with the decision |
 
 #### `abox approvals deny`
 
 `abox approvals deny [options] <id>`
 
-Deny a request
+Deny a request. Needs a terminal
 
 | Argument | Meaning     |
 | -------- | ----------- |
