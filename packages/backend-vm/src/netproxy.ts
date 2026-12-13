@@ -3,7 +3,7 @@ import { closeSync, openSync } from 'node:fs';
 import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AboxError, type NetworkEvent } from '@abox/core';
-import { parseProxyLogLine, proxyRuntimeDir } from '@abox/proxy';
+import { hostNetworks, parseProxyLogLine, proxyRuntimeDir } from '@abox/proxy';
 import { findInPath } from './qemu.js';
 import { isProcessAlive, pathExists, writeFileAtomic } from './fsutil.js';
 import type { NetFile } from './store.js';
@@ -113,12 +113,22 @@ export async function isProxyAlive(dir: string): Promise<boolean> {
   return (await cmdlineOf(pid)).includes('launcher.mjs');
 }
 
-export function toProxyConfig(net: NetFile, stateDir: string): Record<string, unknown> {
+/**
+ * Config of the proxy. It runs on this machine, so the machine's own addresses and on-link
+ * prefixes (`hostNetworks`) are blocked like private ranges: a public address of the host
+ * would otherwise reach services that listen on all interfaces.
+ */
+export function toProxyConfig(
+  net: NetFile,
+  stateDir: string,
+  ownNetworks: readonly string[] = hostNetworks(),
+): Record<string, unknown> {
   return {
     listen: { host: '127.0.0.1', port: 0 },
     allow: net.allow,
     blockPrivate: net.blockPrivate,
     privateExceptions: net.privateExceptions,
+    hostNetworks: ownNetworks,
     injections: net.injections,
     stateDir,
   };

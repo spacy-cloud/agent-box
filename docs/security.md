@@ -204,9 +204,14 @@ Package-manager destinations can be bundled as presets (for example `npm`, `pypi
 
 **Private and internal addresses are blocked.** The proxy refuses private and local destinations
 (RFC 1918, loopback, link-local, carrier-grade NAT, unique-local IPv6, multicast, and cloud
-metadata such as `169.254.169.254`). It checks the **resolved IP address**, not just the name, and
-connects to the address it checked, to defend against DNS rebinding and SSRF-style access.
-Exceptions are possible only per destination and with approval.
+metadata such as `169.254.169.254`). The addresses of the machine the proxy's traffic leaves through,
+and the networks they sit in, are refused as well, also when they are public: otherwise a public
+address of the host would reach services that listen on all of its interfaces. The list is taken when
+the proxy configuration is written (at creation and on a rule change). For Docker it is known only for
+a local engine; a remote engine's own public addresses are not on it (unverified on a real SSH host).
+It checks the **resolved IP address**, not just the name, and connects to the address it checked, to
+defend against DNS rebinding and SSRF-style access. Exceptions are possible only per destination and
+with approval.
 
 **Limits:**
 

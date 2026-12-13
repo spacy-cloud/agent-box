@@ -20,6 +20,11 @@ export interface ProxyAssets {
   files?: readonly string[];
   /** Image tag computed by `@abox/proxy` (default: computed here from files + Dockerfile). */
   tag?: string;
+  /**
+   * Addresses and on-link prefixes of this machine for the proxy config key `hostNetworks`
+   * (`hostNetworks()` of `@abox/proxy`). Missing: none are passed.
+   */
+  hostNetworks?: () => string[];
 }
 
 export async function loadProxyAssets(): Promise<ProxyAssets | undefined> {
@@ -29,6 +34,7 @@ export async function loadProxyAssets(): Promise<ProxyAssets | undefined> {
       proxyImageDockerfile?: unknown;
       proxyImageFiles?: unknown;
       proxyImageTag?: unknown;
+      hostNetworks?: unknown;
     };
     if (
       typeof mod.proxyRuntimeDir === 'string' &&
@@ -49,11 +55,14 @@ export async function loadProxyAssets(): Promise<ProxyAssets | undefined> {
           // fall back to the locally computed tag
         }
       }
+      const hostNetworks =
+        typeof mod.hostNetworks === 'function' ? (mod.hostNetworks as () => string[]) : undefined;
       return {
         runtimeDir: mod.proxyRuntimeDir,
         dockerfile: mod.proxyImageDockerfile,
         ...(files ? { files } : {}),
         ...(tag ? { tag } : {}),
+        ...(hostNetworks ? { hostNetworks } : {}),
       };
     }
   } catch {
@@ -145,12 +154,13 @@ export async function ensureProxyImage(
 }
 
 /** The JSON the proxy reads from `/etc/abox-proxy/config.json`. Contains secrets: file only. */
-export function proxyConfigJson(net: NetworkSpec): string {
+export function proxyConfigJson(net: NetworkSpec, hostNetworks: readonly string[] = []): string {
   return JSON.stringify({
     listen: { host: '0.0.0.0', port: PROXY_PORT },
     allow: net.allow,
     blockPrivate: net.blockPrivate,
     privateExceptions: net.privateExceptions,
+    hostNetworks,
     injections: net.injections.map((i) => ({ host: i.host, header: i.header, value: i.value })),
   });
 }

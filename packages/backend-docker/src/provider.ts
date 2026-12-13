@@ -1689,9 +1689,22 @@ export class DockerProvider implements SandboxProvider {
     await this.docker.getNetwork(EGRESS_NETWORK).connect({ Container: created.id });
 
     // Config contains secret header values: placed as a file before start, never env/labels.
-    await this.writeProxyConfig(created.id, Buffer.from(proxyConfigJson(spec.network)));
+    await this.writeProxyConfig(
+      created.id,
+      Buffer.from(proxyConfigJson(spec.network, this.proxyHostNetworks())),
+    );
     await this.startProxy(created.id);
     return { network: intName, proxyId: created.id };
+  }
+
+  /**
+   * Addresses and on-link prefixes of the machine the proxy's traffic leaves through,
+   * blocked by the proxy like private ranges. Only known for a local engine: a remote
+   * engine's interfaces are not visible from here.
+   */
+  private proxyHostNetworks(): string[] {
+    if (this.remote) return [];
+    return this.proxyAssets?.hostNetworks?.() ?? [];
   }
 
   /** Does the proxy's current config contain header injections (i.e. does it generate a CA)? */
@@ -1774,7 +1787,7 @@ export class DockerProvider implements SandboxProvider {
       }
       const pc = this.docker.getContainer(pid);
       const old = (await getFile(pc, PROXY_CONFIG_PATH, MiB)).data;
-      const next = Buffer.from(proxyConfigJson(network));
+      const next = Buffer.from(proxyConfigJson(network, this.proxyHostNetworks()));
       await this.writeProxyConfig(pid, next);
       if (!(await pc.inspect()).State.Running) return; // `start` brings it up with the new config
       try {

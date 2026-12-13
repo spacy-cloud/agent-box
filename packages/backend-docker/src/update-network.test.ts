@@ -206,6 +206,14 @@ describe.skipIf(!dockerEnabled || !proxyAvailable)('updateNetwork (real docker)'
     expect(await reachable(s, UP_A)).toBe(true);
   }, 240_000);
 
+  it('the proxy also blocks the addresses of this machine, before and after a rule change', async () => {
+    const own = defaultProxyAssets?.hostNetworks?.() ?? [];
+    const s = await create(withException([UP_A]));
+    expect(JSON.parse(await proxyConfig(s)).hostNetworks).toEqual(own);
+    await provider.updateNetwork(s.id, withException([UP_A, UP_B]));
+    expect(JSON.parse(await proxyConfig(s)).hostNetworks).toEqual(own);
+  }, 120_000);
+
   it('adding injections to a sandbox created without them is unsupported', async () => {
     const s = await create(withException([UP_A]));
     await expect(

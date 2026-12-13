@@ -299,6 +299,7 @@ async function main() {
   const allowRules = compileAllowlist(config.allow);
   const blockPrivate = config.blockPrivate;
   const exceptions = config.privateExceptions;
+  const hostNetworks = config.hostNetworks;
   const maxConnections = config.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
   const connectTimeout = config.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const idleTimeout = config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
@@ -384,7 +385,7 @@ async function main() {
     if (addresses.length === 0) return { ok: false, reason: 'dns lookup returned no addresses' };
     if (blockPrivate) {
       for (const { address } of addresses) {
-        const why = blockedReason(address, exceptions);
+        const why = blockedReason(address, exceptions, hostNetworks);
         if (why) return { ok: false, reason: `blocked address ${address} (${why})` };
       }
     }

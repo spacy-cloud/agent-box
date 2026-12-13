@@ -29,6 +29,7 @@ contain secret header values):
   "allow": ["registry.npmjs.org", "*.githubusercontent.com"],
   "blockPrivate": true,
   "privateExceptions": [],
+  "hostNetworks": ["203.0.113.7/32", "203.0.113.0/24"],
   "injections": [{ "host": "github.com", "header": "Authorization", "value": "Basic …" }]
 }
 ```
@@ -43,7 +44,10 @@ and connects to the checked address (no second resolution → no DNS rebinding).
 Blocked: 0.0.0.0/8, 10/8, 100.64/10, 127/8, 169.254/16 (incl. 169.254.169.254),
 172.16/12, 192.0.0/24, 192.168/16, 198.18/15, 224/4, 240/4, ::, ::1, fc00::/7,
 fe80::/10, ff00::/8, IPv4-mapped/compatible IPv6 of the above, 64:ff9b::/96 NAT64 of
-the above. `privateExceptions` (CIDR list) re-allows specific ranges.
+the above. `hostNetworks` (CIDR list, at most 1024) adds the addresses and on-link
+prefixes of the host the proxy's traffic leaves through; the backend fills it from the
+host's interfaces (`hostNetworks()` of `@abox/proxy`), entries already covered above are
+left out. `privateExceptions` (CIDR list) re-allows specific ranges, also from `hostNetworks`.
 
 ## Supported traffic
 

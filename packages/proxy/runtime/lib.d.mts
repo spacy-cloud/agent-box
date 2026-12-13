@@ -48,6 +48,11 @@ export interface ProxyConfigInput {
   allow: string[];
   blockPrivate?: boolean;
   privateExceptions?: string[];
+  /**
+   * Addresses and on-link prefixes of the host (CIDR), blocked like `blockPrivate`
+   * ranges and re-allowed only by `privateExceptions`. At most 1024.
+   */
+  hostNetworks?: string[];
   injections?: ProxyInjection[];
   /** Directory for ca.crt (default `/run/abox-proxy`). */
   stateDir?: string;
@@ -65,6 +70,7 @@ export interface ProxyConfig extends ProxyConfigInput {
   listen: { host: string; port: number };
   blockPrivate: boolean;
   privateExceptions: string[];
+  hostNetworks: string[];
   injections: ProxyInjection[];
 }
 
@@ -74,8 +80,16 @@ export type ProxyConfigValidation =
 export function parseIp(text: string): ParsedIp | undefined;
 export function formatIp(ip: ParsedIp): string;
 export function parseCidr(text: string): ParsedCidr | undefined;
-export function blockedReason(address: string, exceptions?: readonly string[]): string | undefined;
-export function isBlockedAddress(address: string, exceptions?: readonly string[]): boolean;
+export function blockedReason(
+  address: string,
+  exceptions?: readonly string[],
+  hostNetworks?: readonly string[],
+): string | undefined;
+export function isBlockedAddress(
+  address: string,
+  exceptions?: readonly string[],
+  hostNetworks?: readonly string[],
+): boolean;
 export function normalizeHost(raw: unknown): HostResult;
 export function parseAuthority(authority: string, defaultPort?: number): AuthorityResult;
 export function parseProxyRequestUrl(target: string): ProxyRequestUrlResult;

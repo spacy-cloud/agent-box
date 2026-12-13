@@ -424,6 +424,29 @@ describe('isBlockedAddress', () => {
       expect(isBlockedAddress('10.0.0.1', ['garbage', '10.0.0.0/33', '::/129'])).toBe(true);
     });
   });
+
+  describe('hostNetworks', () => {
+    const host = ['203.0.113.7/32', '198.51.100.0/24', '2001:db8:1::/64'];
+    it('blocks public addresses and prefixes of the host', () => {
+      expect(blockedReason('203.0.113.7', [], host)).toBe('host network');
+      expect(blockedReason('198.51.100.200', [], host)).toBe('host network');
+      expect(blockedReason('2001:db8:1::abcd', [], host)).toBe('host network');
+    });
+    it('leaves other public addresses alone', () => {
+      expect(isBlockedAddress('203.0.113.8', [], host)).toBe(false);
+      expect(isBlockedAddress('2001:db8:2::1', [], host)).toBe(false);
+    });
+    it('also covers the IPv4 address embedded in IPv6 forms', () => {
+      expect(blockedReason('::ffff:203.0.113.7', [], host)).toBe('host network (embedded in IPv6)');
+      expect(isBlockedAddress('64:ff9b::cb00:7107', [], host)).toBe(true);
+    });
+    it('can be re-allowed by an explicit exception', () => {
+      expect(isBlockedAddress('203.0.113.7', ['203.0.113.7/32'], host)).toBe(false);
+    });
+    it('ignores invalid entries', () => {
+      expect(isBlockedAddress('203.0.113.7', [], ['garbage', '203.0.113.7/33'])).toBe(false);
+    });
+  });
 });
 
 describe('ip + cidr helpers', () => {
@@ -484,9 +507,18 @@ describe('validateProxyConfig', () => {
         allow: ['example.com'],
         blockPrivate: true,
         privateExceptions: [],
+        hostNetworks: [],
         injections: [],
       },
     });
+  });
+
+  it('accepts hostNetworks', () => {
+    const r = validateProxyConfig({
+      ...minimal,
+      hostNetworks: ['203.0.113.7/32', '2001:db8::/64'],
+    });
+    expect(r.ok && r.config.hostNetworks).toEqual(['203.0.113.7/32', '2001:db8::/64']);
   });
 
   it('accepts the contract example', () => {
@@ -514,6 +546,12 @@ describe('validateProxyConfig', () => {
     ['port string', { allow: [], listen: { port: '3128' } }],
     ['blockPrivate not boolean', { allow: [], blockPrivate: 'yes' }],
     ['bad CIDR', { allow: [], privateExceptions: ['10.0.0.0/40'] }],
+    ['hostNetworks not array', { allow: [], hostNetworks: '203.0.113.0/24' }],
+    ['bad hostNetworks CIDR', { allow: [], hostNetworks: ['203.0.113.0/40'] }],
+    [
+      'too many hostNetworks',
+      { allow: [], hostNetworks: Array.from({ length: 1025 }, () => '203.0.113.7/32') },
+    ],
     ['injection missing fields', { allow: [], injections: [{ host: 'a.com' }] }],
     [
       'injection wildcard host',
