@@ -198,6 +198,8 @@ Three modes: `none` (default), `allowlist` and `open`.
    allowed destinations, and it only serves clients from the subnet of its sandbox's internal
    network: a connection from the external side (the host, another proxy) is closed before a
    request is read, so nobody else can use the sandbox's allowlist or its injected secrets.
+   A sandbox created before this check keeps its proxy without it (a rule change still works);
+   recreate it to get the check.
 3. `HTTP_PROXY`/`HTTPS_PROXY` are set in the sandbox. Because no other route exists, a program
    cannot bypass the proxy.
 4. Every request (destination, time, allowed or denied) is recorded.

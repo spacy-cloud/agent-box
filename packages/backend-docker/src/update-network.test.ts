@@ -13,7 +13,8 @@ import {
   newProvider,
   sweepTestObjects,
 } from './__tests__/harness.js';
-import { defaultProxyAssets } from './proxy.js';
+import { PROXY_CONFIG_DIR, PROXY_USER_UID, defaultProxyAssets } from './proxy.js';
+import { tarFromEntries } from './tar.js';
 
 const raw = new Docker({ socketPath: TEST_SOCKET });
 const proxyAvailable =
@@ -106,6 +107,29 @@ describe.skipIf(!dockerEnabled || !proxyAvailable)('updateNetwork (real docker)'
     await upstream?.remove({ force: true, v: true }).catch(() => undefined);
     await sweepTestObjects();
   }, 120_000);
+
+  it('the proxy of an older abox (config without clients) gets a config it can read', async () => {
+    const s = await create(withException([UP_A]));
+    const short = s.id.split('/')[1];
+    // what a proxy container of an older abox has: no `clients`, and a runtime that rejects the key
+    const cfg = JSON.parse(await proxyConfig(s)) as Record<string, unknown>;
+    delete cfg['clients'];
+    await raw.getContainer(`abox-proxy-${short}`).putArchive(
+      await tarFromEntries([
+        {
+          name: 'config.json',
+          data: Buffer.from(JSON.stringify(cfg)),
+          mode: 0o600,
+          uid: PROXY_USER_UID,
+          gid: PROXY_USER_UID,
+        },
+      ]),
+      { path: PROXY_CONFIG_DIR },
+    );
+    await provider.updateNetwork(s.id, withException([UP_A, UP_B]));
+    expect(JSON.parse(await proxyConfig(s))).not.toHaveProperty('clients');
+    expect(await reachable(s, UP_B)).toBe(true);
+  }, 180_000);
 
   it('a denied domain becomes reachable and a reachable one denied, without recreating the sandbox', async () => {
     const s = await create(withException([UP_A]));
