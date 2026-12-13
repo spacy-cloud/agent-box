@@ -89,6 +89,8 @@ export interface RunOptions {
   stdin?: string;
   /** Pretend stdin is a terminal (prompts become possible). */
   tty?: boolean;
+  /** Pretend stdout is a terminal. */
+  ttyOut?: boolean;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   runtime?: Partial<OpenAboxOptions>;
@@ -102,7 +104,10 @@ export interface RunOptions {
 export async function run(t: TestEnv, args: string[], o: RunOptions = {}): Promise<RunResult> {
   let stdout = '';
   let stderr = '';
-  const out: OutStream = { write: (c) => ((stdout += c.toString()), true), isTTY: false };
+  const out: OutStream = {
+    write: (c) => ((stdout += c.toString()), true),
+    isTTY: o.ttyOut === true,
+  };
   const err: OutStream = { write: (c) => ((stderr += c.toString()), true), isTTY: false };
   const stdin = new PassThrough() as unknown as PassThrough & InStream;
   if (o.tty) {

@@ -303,6 +303,18 @@ describe('files', () => {
     expect(actions.some((e) => e.action === 'sandbox.copy')).toBe(false);
   });
 
+  it('export to a terminal shows control characters escaped, a pipe gets the exact patch', async () => {
+    await run(t, ['exec', id, '--', 'sh', '-c', "printf 'a\\033]0;title\\007b\\n' > esc.txt"]);
+    const term = await run(t, ['export', id, '--format', 'diff'], { ttyOut: true });
+    expect(term.code, term.stderr).toBe(0);
+    expect(term.stdout).toContain('+a\\x1b]0;title\\x07b');
+    expect(term.stdout).not.toContain('\u001b');
+    expect(term.stderr).toContain('control characters in the changes are shown escaped');
+    const pipe = await run(t, ['export', id, '--format', 'diff']);
+    expect(pipe.stdout).toContain('+a\u001b]0;title\u0007b');
+    await run(t, ['exec', id, '--', 'rm', 'esc.txt']);
+  });
+
   it('validates cp arguments', async () => {
     const both = await run(t, ['cp', `${id}:/a`, `${id}:/b`, '--json']);
     expect(both.code).toBe(2);
