@@ -13,7 +13,7 @@ export const INTERNAL_NETWORK_OPTIONS: Readonly<Record<string, string>> = Object
   'com.docker.network.bridge.inhibit_ipv4': 'true',
 });
 
-interface NetworkInspectLike {
+export interface NetworkInspectLike {
   IPAM?: { Config?: Array<{ Gateway?: string }> | null } | null;
 }
 

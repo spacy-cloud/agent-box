@@ -103,3 +103,54 @@ describe('status reports an internal network with host gateway', () => {
     expect(st.warnings.join('\n')).toMatch(/CVE-2024-29018/);
   });
 });
+
+describe('start of an allowlist sandbox created before the network change', () => {
+  /** A stopped allowlist sandbox whose internal network has (or has not) a host gateway. */
+  function engineWithSandbox(gateway: boolean): { docker: Docker; started: string[] } {
+    const started: string[] = [];
+    const labels = {
+      'abox.managed': '1',
+      'abox.role': 'sandbox',
+      'abox.id': 'local/aaaaaaaa',
+      'abox.backend': 'docker',
+      'abox.network-mode': 'allowlist',
+      'abox.expires': '0',
+    };
+    const docker = {
+      info: async () => ({ SecurityOptions: ['name=seccomp,profile=default'] }),
+      version: async () => ({ Version: '29.1.0', ApiVersion: '1.41' }),
+      getContainer: (name: string) => ({
+        inspect: async () => ({
+          Id: name,
+          Name: `/${name}`,
+          Config: { Labels: labels },
+          State: { Running: false },
+        }),
+        start: async () => {
+          started.push(name);
+        },
+      }),
+      getNetwork: () => ({
+        inspect: async () => ({
+          IPAM: {
+            Config: [{ Subnet: '172.30.0.0/16', ...(gateway ? { Gateway: '172.30.0.1' } : {}) }],
+          },
+          Options: gateway ? {} : { 'com.docker.network.bridge.inhibit_ipv4': 'true' },
+        }),
+      }),
+      listContainers: async () => [],
+    } as unknown as Docker;
+    return { docker, started };
+  }
+
+  it('is refused while the internal network has a host gateway, with a hint to recreate', async () => {
+    const { docker, started } = engineWithSandbox(true);
+    const p = new DockerProvider(host, { docker, proxy: assets });
+    await expect(p.start('local/aaaaaaaa')).rejects.toMatchObject({
+      code: 'unsupported',
+      message: expect.stringContaining('older version of abox'),
+      hint: expect.stringContaining('create a new one'),
+    });
+    expect(started).toEqual([]);
+  });
+});
