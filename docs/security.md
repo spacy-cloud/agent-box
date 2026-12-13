@@ -934,7 +934,10 @@ of this documentation; it will be published per release alongside the changelog.
   pass locally); CI runs them without the Docker-guarded ones; they are not part of the default
   `pnpm test`. An AppImage builds and starts
   (`pnpm --filter @abox/app dist` and `smoke`), but it is neither signed nor published, and it has
-  not been tried on other distributions.
+  not been tried on other distributions. The packaged binary ignores `NODE_OPTIONS` and loads its code
+  only from its asar archive (Electron fuses, `electron-builder.yml`); `ELECTRON_RUN_AS_NODE` (the ssh
+  passphrase helper needs it) and `--inspect` (the smoke test needs it) stay available to processes
+  of the same user.
 
 ### Platform and project
 
