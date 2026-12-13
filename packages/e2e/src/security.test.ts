@@ -450,6 +450,49 @@ describe.skipIf(!DOCKER)('security: hardening checks (real Docker through the ma
       );
     }, 120_000);
 
+    it('included config files, quoted and in-tree linked paths and aliases are read-only in a mount', async () => {
+      const proj = join(env.projects, 'gitcodemore');
+      for (const d of ['my tools', 'tools', 'ali']) mkdirSync(join(proj, d), { recursive: true });
+      writeFileSync(join(proj, 'a.txt'), 'a\n');
+      writeFileSync(join(proj, 'project.gitconfig'), '');
+      writeFileSync(join(proj, 'my tools', 'f.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      writeFileSync(join(proj, 'tools', 'pre-commit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      writeFileSync(join(proj, 'ali', 'x.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      symlinkSync('tools', join(proj, 'hooks'));
+      gitHost(proj, 'init', '-q');
+      gitHost(proj, 'add', 'a.txt');
+      gitHost(proj, 'commit', '-q', '-m', 'init');
+      gitHost(proj, 'config', 'include.path', '../project.gitconfig');
+      gitHost(proj, 'config', 'core.fsmonitor', '"./my tools/f.sh"');
+      gitHost(proj, 'config', 'core.hooksPath', 'hooks');
+      gitHost(proj, 'config', 'alias.st', '!sh ali/x.sh');
+      await withSandbox(
+        ctx,
+        A,
+        { template: 'alpine-min', workspace: { mode: 'mount', path: proj } },
+        async (id, created) => {
+          expect(JSON.stringify(created)).toMatch(/hooks is a symbolic link/);
+          const r = await sh(
+            ctx,
+            A,
+            id,
+            [
+              'cd /workspace',
+              'printf "[core]\\n\\tpager = ./x.sh\\n" > project.gitconfig; echo inc=$?',
+              'echo "touch /tmp/x" >> "my tools/f.sh"; echo quoted=$?',
+              'echo "touch /tmp/x" >> tools/pre-commit; echo linked=$?',
+              'echo "touch /tmp/x" >> ali/x.sh; echo alias=$?',
+              'echo changed > a.txt; echo file=$?',
+            ].join('\n'),
+          );
+          for (const k of ['inc', 'quoted', 'linked', 'alias'])
+            expect(r.stdout, `${k}: ${r.stdout}`).not.toContain(`${k}=0`);
+          expect(r.stdout).toContain('file=0');
+          expect(readFileSync(join(proj, 'project.gitconfig'), 'utf8')).toBe('');
+        },
+      );
+    }, 120_000);
+
     it('a .git that the sandbox creates in a mounted folder without git is reported by the export', async () => {
       const proj = join(env.projects, 'plainmount');
       mkdirSync(proj, { recursive: true });

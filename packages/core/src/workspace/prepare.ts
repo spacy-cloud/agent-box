@@ -379,7 +379,11 @@ async function prepareMount(
   if (input.access !== 'ro') {
     for (const c of await gitCodeInWorkTree(repo.gitDir, source)) {
       const top = c.rel.split('/')[0] ?? '';
-      if (top === '') {
+      if (c.link) {
+        warnings.push(
+          `${c.rel} is a symbolic link on the way to code that git on your host runs (${c.why}): a link cannot be mounted read-only, so the sandbox could point it elsewhere. Use a copy or worktree workspace, or replace the link`,
+        );
+      } else if (top === '') {
         warnings.push(
           `${c.why} points to the project folder itself: git on your host runs code from files the sandbox can change; use a copy or worktree workspace`,
         );

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmod,
   cp,
@@ -674,6 +675,51 @@ describe('export: absolute symlinks the project already had', () => {
     await rm(join(ctx.tree, 'link-dir'));
     const r = await run(ctx, 'diff');
     expect(r.files).toMatchObject([{ path: 'link-dir', status: 'deleted', kind: 'symlink' }]);
+  });
+});
+
+describe('mount of a git repository: a new nested .git', () => {
+  it('is reported with a warning, unlike a submodule', async () => {
+    const root = await tmp();
+    const dir = join(root, 'repo');
+    await write(join(dir, 'x.txt'), 'x\n');
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['-C', dir, 'add', 'x.txt']);
+    execFileSync('git', [
+      '-C',
+      dir,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-qm',
+      'i',
+    ]);
+    const r = await prepareWorkspace({
+      ...common,
+      mode: 'mount',
+      source: dir,
+      sandboxDir: join(root, 'sb'),
+    });
+    await write(join(dir, 'src/.git/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, 'src/.git/config'), '[core]\n\tfsmonitor = touch /tmp/never\n');
+    const res = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp'),
+    });
+    expect(res.flagged).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: 'src/.git',
+          reason: expect.stringMatching(/no submodule/),
+        }),
+      ]),
+    );
+    expect(res.warnings.join('\n')).toMatch(/src\/\.git is a \.git inside your project/);
   });
 });
 

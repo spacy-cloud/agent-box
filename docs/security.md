@@ -112,17 +112,22 @@ Mount checks happen in the core, not in the backend.
 - **`.git` is read-only.** With workspace mode `mount`, `.git` (in particular `.git/hooks`) is
   exposed read-only so a sandbox cannot plant hooks there that later run on the host. The same
   goes for places in the work tree from which git on your host runs code according to the git
-  configuration (system, global and the repository's, with includes): the `core.hooksPath`
-  directory (husky and similar tools keep it in the project), programs that config keys name by a
-  path into the project (`core.fsmonitor`, pagers, editors, `diff.external`, filter, diff and merge
-  drivers, credential helpers, `gpg.program`) and config files included from the project. abox
-  mounts the **top-level entry** that contains such a place read-only (all of `.husky` for
-  `.husky/_`, all of `tools` for `tools/fsm.sh`), because a directory above a read-only mount can
-  be renamed away and recreated; `create` says which entries are read-only and why. A place whose
-  top-level entry does not exist yet cannot be protected: `create` warns, because the sandbox
-  could create it. Commands that reach a project file without naming its path (`sh tools/x.sh`)
-  are not recognised, and the `.git` of a submodule checkout is read-only but the folder above it
-  is not.
+  configuration (system, global, the repository's and the worktree's, with includes): the
+  `core.hooksPath` directory (husky and similar tools keep it in the project), paths that a
+  command in the config names (`core.fsmonitor`, pagers, editors, `diff.external`, filter, diff and
+  merge drivers, difftools, credential helpers, aliases, `core.gitProxy`, `gpg.program`; every word
+  of the command that contains a `/` counts) and config files that an `include` or `includeIf`
+  names, whether they exist and whether the condition holds or not. abox mounts the **top-level
+  entry** that contains such a place read-only (all of `.husky` for `.husky/_`, all of `tools` for
+  `tools/fsm.sh`), because a directory above a read-only mount can be renamed away and recreated;
+  `create` says which entries are read-only and why. Two cases cannot be protected and `create`
+  warns about them: a place whose top-level entry does not exist yet (the sandbox could create
+  it), and a top-level entry that is a symbolic link (a link cannot be mounted read-only, so the
+  sandbox could point it elsewhere; what it points to inside the project is protected). Commands
+  that reach a project file without a `/` in their words (`make hooks`) are not recognised, and
+  the `.git` of a submodule checkout is read-only but the folder above it is not. A `.git` that
+  appears below the project folder and belongs to no submodule is reported by the export with a
+  warning: git on your host would treat that folder as a repository of its own.
 - **A mounted folder without git.** Without a `.git` there is nothing to protect, and a sandbox
   can create one; git on your host (also a shell prompt or an editor that runs `git status`) would
   then run what its config says. `create` warns about it, and the export flags a `.git` that was

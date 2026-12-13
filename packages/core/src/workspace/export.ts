@@ -393,10 +393,24 @@ async function doExport(
       flagged.push(...(await scanSandboxGitDir(join(treeRoot, '.git'))));
       continue;
     }
-    flagged.push({
-      path: g,
-      reason: 'nested .git-like entry in the sandbox tree (ignored, not exported)',
-    });
+    const parent = g.endsWith('/.git') ? g.slice(0, -'/.git'.length) : undefined;
+    if (live && parent !== undefined && !gitlinks.includes(parent)) {
+      // In a mount the sandbox writes straight into the project: git on the host treats this
+      // folder as a repository of its own and runs what its config and hooks say.
+      flagged.push({
+        path: g,
+        reason:
+          'a .git inside your project folder that is no submodule: if you did not put it there, delete it before you run git in that folder, git would run what its config and hooks say',
+      });
+      warnings.push(
+        `${join(treeRoot, g)} is a .git inside your project folder that is no submodule. If the sandbox created it, delete it before you use git in ${join(treeRoot, parent)}.`,
+      );
+    } else {
+      flagged.push({
+        path: g,
+        reason: 'nested .git-like entry in the sandbox tree (ignored, not exported)',
+      });
+    }
     if (g.endsWith('/.git')) flagged.push(...(await scanSandboxGitDir(join(treeRoot, g), g)));
   }
   for (const s of skipped) {

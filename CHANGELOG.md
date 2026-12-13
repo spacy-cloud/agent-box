@@ -534,8 +534,9 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
   configuration (the `core.hooksPath` directory, programs that config keys name by a path into the project such as
   `core.fsmonitor`, config files included from the project) are read-only like `.git`: their top-level entry in the
   project (for example all of `.husky`) is mounted read-only, and `create` says so; one that does not exist yet is
-  a warning at create. A mounted folder without git: `create` warns that the sandbox can create a
-  `.git`, and the export flags a new one as `NEW .git` with a warning ([security](docs/security.md#mounts)).
+  a warning at create, as is a top-level symbolic link on the way. Included config files count whether they exist
+  or not; the export reports a new `.git` below the project folder that belongs to no submodule. A mounted folder
+  without git: `create` warns that the sandbox can create a `.git`, and the export flags a new one as `NEW .git` with a warning ([security](docs/security.md#mounts)).
 
 - Dependencies: Electron 44.12.2 (GHSA-jr5w-w6x2-84p9, distrust of the compromised eMudhra intermediate
   certificates); node-gyp 13.2 (`tar` 8), also for `@electron/rebuild`, and app-builder-lib's `tar` lifted from 7

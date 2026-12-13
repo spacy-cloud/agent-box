@@ -166,6 +166,78 @@ describe('prepareWorkspace', () => {
         expect(r.warnings.join('\n')).not.toMatch(/core\./);
       });
 
+      it('includes: a missing file is a warning, an empty one is protected, a condition does not matter', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'empty.gitconfig'), '');
+        await write(join(src, 'cfg/branch.gitconfig'), '');
+        git(src, 'config', 'include.path', '../missing.gitconfig');
+        git(src, 'config', '--add', 'include.path', '../empty.gitconfig');
+        git(src, 'config', 'includeIf.onbranch:never-checked-out.path', '../cfg/branch.gitconfig');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(['.git', 'cfg', 'empty.gitconfig'].sort());
+        expect(r.warnings.join('\n')).toMatch(
+          /include\.path points to missing\.gitconfig .*does not exist yet/,
+        );
+      });
+
+      it('warns about a top-level symbolic link on the way, and protects what it points to', async () => {
+        const { root, src, sandboxDir } = await setup();
+        const outside = join(root, 'outside-hooks');
+        await write(join(outside, 'pre-commit'), '#!/bin/sh\n');
+        await symlink(outside, join(src, '.husky'));
+        await write(join(src, 'tools/pre-commit'), '#!/bin/sh\n');
+        await symlink('tools', join(src, 'hooks'));
+        git(src, 'config', 'core.hooksPath', '.husky');
+        git(src, 'config', 'core.fsmonitor', './hooks/pre-commit');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(['.git', 'tools'].sort());
+        const w = r.warnings.join('\n');
+        expect(w).toMatch(/\.husky is a symbolic link .*core\.hooksPath/);
+        expect(w).toMatch(/hooks is a symbolic link .*core\.fsmonitor/);
+      });
+
+      it('reads quoted paths, every path word of a command, and more command keys', async () => {
+        const { src, sandboxDir } = await setup();
+        for (const d of ['my tools', 'a', 'b', 'c', 'd', 'e', 'f'])
+          await write(join(src, d, 'x.sh'), '#!/bin/sh\n');
+        git(src, 'config', 'core.fsmonitor', '"./my tools/x.sh" --flag');
+        git(src, 'config', 'alias.st', '!sh a/x.sh');
+        git(src, 'config', 'core.gitProxy', 'b/x.sh');
+        git(src, 'config', 'difftool.t.cmd', 'c/x.sh "$LOCAL" "$REMOTE"');
+        git(src, 'config', 'gpg.ssh.defaultKeyCommand', 'd/x.sh');
+        git(src, 'config', 'remote.origin.uploadpack', 'e/x.sh');
+        git(src, 'config', 'submodule.s.update', '!f/x.sh');
+        git(src, 'config', 'alias.lg', 'log --format=%h/%s');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(
+          ['.git', 'my tools', 'a', 'b', 'c', 'd', 'e', 'f'].sort(),
+        );
+      });
+
+      it('reads the worktree config and global includes that depend on the repository', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, 'wt/x.sh'), '#!/bin/sh\n');
+        await write(join(src, 'inc/x.sh'), '#!/bin/sh\n');
+        await write(join(root, 'cond.gitconfig'), '[core]\n\tpager = ./inc/x.sh\n');
+        git(src, 'config', 'extensions.worktreeConfig', 'true');
+        git(src, 'config', '--worktree', 'core.editor', './wt/x.sh');
+        const global = join(root, 'global2.gitconfig');
+        await write(
+          global,
+          `[includeIf "gitdir:${src}/"]\n\tpath = ${join(root, 'cond.gitconfig')}\n`,
+        );
+        const before = process.env['GIT_CONFIG_GLOBAL'];
+        process.env['GIT_CONFIG_GLOBAL'] = global;
+        try {
+          expect(readonly(await mountOf(src, sandboxDir)).sort()).toEqual(
+            ['.git', 'inc', 'wt'].sort(),
+          );
+        } finally {
+          if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL'];
+          else process.env['GIT_CONFIG_GLOBAL'] = before;
+        }
+      });
+
       it('a read-only mount needs nothing extra', async () => {
         const { src, sandboxDir } = await setup();
         await write(join(src, '.husky/_/pre-commit'), '#!/bin/sh\n');
