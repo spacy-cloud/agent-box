@@ -1,9 +1,10 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import { join } from 'node:path';
+import { ensurePrivateDir } from '../config/paths.js';
 import { AboxError } from '../errors.js';
 import { verifyForwardings } from './forwardings.js';
 import type { HostConnection } from '../types.js';
@@ -488,9 +489,8 @@ export async function openEngineTunnel(
     );
   }
   const dir = join(env.runtimeDir, 'tunnels');
-  mkdirSync(env.runtimeDir, { recursive: true, mode: 0o700 });
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
+  ensurePrivateDir(env.runtimeDir);
+  ensurePrivateDir(dir);
   const local = opts.localSocket ?? freeTunnelSocket(env, profile.id);
   if (local.length > SOCKET_PATH_MAX) {
     throw new AboxError(
