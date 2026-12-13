@@ -127,11 +127,11 @@ export function templateRisks(t: ResolvedTemplate): string[] {
   const setup = setupCommands(t);
   if (setup.length > 0)
     out.push(
-      `runs ${setup.length} setup command${setup.length === 1 ? '' : 's'} as root while the image is built, with network access`,
+      `runs ${setup.length} setup command${setup.length === 1 ? '' : 's'} as root while the image is built, with unrestricted network access (the template's network rules only apply to the running sandbox)`,
     );
   if (t.base.dockerfile !== undefined)
     out.push(
-      `builds from the Dockerfile ${t.base.dockerfile} from the project: every instruction in it runs at build time` +
+      `builds from the Dockerfile ${t.base.dockerfile} from the project: every instruction in it runs at build time, RUN with unrestricted network access, and its FROM images may come from any registry` +
         (t.buildContext
           ? `, and every file in ${t.buildContext.dir} (${t.buildContext.fileCount} file${t.buildContext.fileCount === 1 ? '' : 's'}, ${t.buildContext.totalBytes} bytes) can be copied into the image`
           : ''),

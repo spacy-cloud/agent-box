@@ -619,7 +619,12 @@ the Dockerfile and every file in its directory (the build context the engine rec
 Dockerfile can `COPY`), and for a template that `extends` another project template the parent's
 content. The same digest is part of the create request and of the image cache key, so rewriting
 the Dockerfile after an approval needs a new approval. The review shows the Dockerfile and lists
-the context files. A project template may only use a Dockerfile inside its own project.
+the context files. A project template may only use a Dockerfile inside its own project, and a
+`python.project` only inside its own repository.
+
+The build itself is not covered by the template's network rules: `setup` commands and Dockerfile
+`RUN` steps run with unrestricted network access, and the `FROM` images of a project Dockerfile are
+not checked against `images.registries`. The review says so; treat a template like code.
 
 ## Skills
 
