@@ -149,7 +149,11 @@ export async function ensureProxyImage(
  * `clients: null` is for a proxy container of an older abox whose runtime does not know the key
  * (it rejects unknown keys); such a proxy serves without the check until the sandbox is recreated.
  */
-export function proxyConfigJson(net: NetworkSpec, clients: readonly string[] | null): string {
+export function proxyConfigJson(
+  net: NetworkSpec,
+  opts: { clients: readonly string[] | null },
+): string {
+  const { clients } = opts;
   if (clients !== null && clients.length === 0) {
     // without them the proxy would serve anyone who reaches it, injected secrets included
     throw new AboxError('internal', 'The egress proxy needs the subnet of its sandbox network');
