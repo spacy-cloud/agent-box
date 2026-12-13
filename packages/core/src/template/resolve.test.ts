@@ -11,6 +11,7 @@ import {
   detectOsFamily,
   mergeTemplateSpecs,
   resolveTemplate,
+  secretFileInside,
   type TemplateLookup,
 } from './resolve.js';
 import { assertTemplateValid, validateTemplate } from './validate.js';
@@ -143,6 +144,28 @@ describe('restrictive defaults', () => {
     expect(
       (await rejects(resolve(spec('secrets:\n  - { ref: a, inject: file }\n')))).issues[0]!.path,
     ).toBe('secrets[0].path');
+  });
+
+  it('a file secret may not be written into the workspace or a mount (it would reach exports and the host)', async () => {
+    for (const [extra, where] of [
+      ['secrets:\n  - { ref: a, inject: file, path: /workspace/.npmrc }\n', /workspace/],
+      ['secrets:\n  - { ref: a, inject: file, path: /workspace/sub/../.npmrc }\n', /workspace/],
+      [
+        'mounts:\n  - { source: /a, target: /data }\nsecrets:\n  - { ref: a, inject: file, path: /data/tok }\n',
+        /mount \/data/,
+      ],
+    ] as const) {
+      const e = await rejects(resolve(spec(extra)));
+      const issue = e.issues.find((i) => i.path === 'secrets[0].path');
+      expect(issue?.message, extra).toMatch(where);
+    }
+  });
+
+  it('a file secret outside the workspace and mounts is fine', () => {
+    expect(secretFileInside('/run/secrets/a', '/workspace', ['/data'])).toBeUndefined();
+    expect(secretFileInside('/workspace2/a', '/workspace', [])).toBeUndefined();
+    expect(secretFileInside('/workspace', '/workspace', [])).toMatch(/workspace/);
+    expect(secretFileInside('/data/x/y', '/workspace', ['/data/'])).toMatch(/mount/);
   });
 
   it('duplicate mount targets are rejected', async () => {

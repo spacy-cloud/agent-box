@@ -34,6 +34,35 @@ const DIR_RULES: Array<[RegExp, string]> = [
   [/^\.cargo\/config(\.toml)?$/i, 'cargo configuration (runner/linker/build settings)'],
   [/^\.yarn\/(releases|plugins)\//i, 'bundled yarn release/plugin (JavaScript executed by yarn)'],
   [/^\.mise\//i, 'mise configuration (tasks and hooks)'],
+  // Coding agents on the host read these: hooks and MCP servers are commands, instructions steer the agent.
+  [
+    /(^|\/)\.claude\//i,
+    'Claude Code configuration (hooks and MCP servers run commands; instructions steer the agent on the host)',
+  ],
+  [/(^|\/)\.cursor\//i, 'Cursor configuration (MCP servers and rules for the agent on the host)'],
+  [
+    /(^|\/)\.codex\//i,
+    'Codex configuration (MCP servers and instructions for the agent on the host)',
+  ],
+  [
+    /(^|\/)\.gemini\//i,
+    'Gemini CLI configuration (MCP servers and instructions for the agent on the host)',
+  ],
+  [/(^|\/)\.windsurf\//i, 'Windsurf configuration (rules and workflows for the agent on the host)'],
+  [/(^|\/)\.roo\//i, 'Roo configuration (MCP servers and rules for the agent on the host)'],
+  [
+    /(^|\/)\.continue\//i,
+    'Continue configuration (MCP servers and rules for the agent on the host)',
+  ],
+  [
+    /(^|\/)\.amazonq\//i,
+    'Amazon Q configuration (MCP servers and rules for the agent on the host)',
+  ],
+  [/^\.github\/copilot-instructions\.md$/i, 'Copilot instructions (steer the agent on the host)'],
+  [
+    /^\.github\/(instructions|prompts|chatmodes)\//i,
+    'Copilot instructions (steer the agent on the host)',
+  ],
 ];
 
 const NAME_RULES: Array<[RegExp, string]> = [
@@ -63,6 +92,16 @@ const NAME_RULES: Array<[RegExp, string]> = [
   [/^\.(bashrc|bash_profile|profile|zshrc|zshenv|zprofile)$/i, 'shell startup file'],
   [/^\.gitattributes$/i, 'git attributes (filters/diff drivers if configured on the host)'],
   [/^\.gitmodules$/i, 'git submodules (fetches further repositories)'],
+  [/^\.mcp\.json$/i, 'MCP server configuration (starts commands in coding agents on the host)'],
+  [
+    /^(claude(\.local)?|agents|gemini|codex)\.md$/i,
+    'coding agent instructions (read by the agent on the host)',
+  ],
+  [
+    /^\.(cursorrules|windsurfrules|clinerules|roorules)$/i,
+    'coding agent rules (read by the agent on the host)',
+  ],
+  [/^\.aider\.conf\.ya?ml$/i, 'aider configuration (lint/test commands run by aider)'],
 ];
 
 const SCRIPT_EXT = /\.(sh|bash|zsh|fish|ps1|bat|cmd|command)$/i;

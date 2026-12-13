@@ -574,6 +574,18 @@ export async function resolveTemplate(
         `secrets[${i}].path`,
         `path only applies to inject: file (secret "${s.ref}" uses ${s.inject})`,
       );
+    if (s.inject === 'file' && s.path) {
+      const inside = secretFileInside(
+        s.path,
+        workspace.path,
+        mounts.map((m) => m.target),
+      );
+      if (inside)
+        problems.add(
+          `secrets[${i}].path`,
+          `secret "${s.ref}" would be written into ${inside}, which is exported or shared with the host; put secret files outside it (e.g. /run/secrets/${s.ref})`,
+        );
+    }
   }
 
   // --- caches -------------------------------------------------------------
@@ -717,6 +729,25 @@ export async function resolveTemplate(
 const CACHE_BACKENDS: BackendKind[] = ['docker', 'podman', 'python'];
 
 /** True when `a` and `b` are the same path or one is inside the other. */
+/**
+ * The workspace or mount a secret file would land in, or `undefined`. A secret file there ends up in exports,
+ * in the host project (and its git objects) or in a host directory.
+ */
+export function secretFileInside(
+  secretPath: string,
+  workspacePath: string,
+  mountTargets: readonly string[],
+): string | undefined {
+  const p = posix.normalize(secretPath);
+  const within = (dir: string): boolean => {
+    const d = posix.normalize(dir).replace(/(.)\/+$/, '$1');
+    return p === d || p.startsWith(d === '/' ? '/' : `${d}/`);
+  };
+  if (within(workspacePath)) return `the workspace ${workspacePath}`;
+  const m = mountTargets.find(within);
+  return m !== undefined ? `the mount ${m}` : undefined;
+}
+
 function pathsOverlap(a: string, b: string): boolean {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
