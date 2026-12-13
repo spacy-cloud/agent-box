@@ -120,6 +120,7 @@ import {
   proxyConfigJson,
   type ProxyAssets,
 } from './proxy.js';
+import { limitEngineResponses } from './response-limit.js';
 import { usageFromEngineStats } from './stats.js';
 import type { EngineStats } from './stats.js';
 import { extractArchiveSafe, packHostPath, tarFromEntries, tarEntries } from './tar.js';
@@ -270,6 +271,8 @@ export class DockerProvider implements SandboxProvider {
     this.instanceId = opts.instanceId;
     this.socketPath = opts.socketPath ?? host.engineSocket ?? defaultSocketPath(this.engine);
     this.docker = opts.docker ?? new Docker({ socketPath: this.socketPath });
+    // A remote engine is another machine: what it answers is read into memory only up to a limit.
+    if (host.kind === 'ssh' && opts.docker === undefined) limitEngineResponses(this.docker);
     this.proxyAssets = opts.proxy === false ? undefined : (opts.proxy ?? defaultProxyAssets);
     if (!isValidHost(host.host))
       throw new AboxError('invalid_input', `Invalid host id: ${host.host}`);
