@@ -843,6 +843,13 @@ of this documentation; it will be published per release alongside the changelog.
 - Repository-controlled git filter drivers configured in the user's own repository config run for
   `mount` and `worktree` workspaces on the host (hooks, fsmonitor, pagers, editors and diff
   drivers are neutralised).
+- **Output of a sandbox reaches your terminal unchanged.** `abox exec`, `abox shell` and
+  `abox logs` write what the sandbox prints as it is, like `docker exec` does. Terminal escape
+  sequences in it work on your terminal: a different window title, hyperlinks whose text differs
+  from their target (OSC 8), and in terminals that allow it, writing the clipboard (OSC 52). Keep
+  clipboard writes by programs switched off in your terminal, and pipe the output through `cat -v`
+  or into a file when you do not trust it. The GUI terminal has no clipboard access and opens no
+  links; MCP results are text for the agent.
 - GUI applications, browsers, audio and GPU access inside sandboxes are out of scope.
 - **Package caches are shared state between sandboxes of one project.** A hostile dependency can
   poison its own project's cache for later sandboxes of the same owner and template, see
