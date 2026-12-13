@@ -514,6 +514,10 @@ describe('validateProxyConfig', () => {
     ['port string', { allow: [], listen: { port: '3128' } }],
     ['blockPrivate not boolean', { allow: [], blockPrivate: 'yes' }],
     ['bad CIDR', { allow: [], privateExceptions: ['10.0.0.0/40'] }],
+    // core/src/policy/engine.test.ts refuses the same entries before they reach the proxy
+    ['CIDR prefix with leading zero', { allow: [], privateExceptions: ['10.0.0.0/08'] }],
+    ['IPv6 zone id', { allow: [], privateExceptions: ['fe80::1%eth0'] }],
+    ['IPv6 zone id with prefix', { allow: [], privateExceptions: ['fe80::1%eth0/64'] }],
     ['injection missing fields', { allow: [], injections: [{ host: 'a.com' }] }],
     [
       'injection wildcard host',

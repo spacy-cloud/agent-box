@@ -291,7 +291,9 @@ to that port of the sandbox, with no authentication from abox. That is:
   then to `127.0.0.1`, which turns the loopback port into a same-origin target for that page. On the
   container backends the forwarder defends against that: a connection that starts like an HTTP
   request is only passed on when its `Host` header names the loopback (`127.0.0.1`, `localhost`,
-  `*.localhost`, `[::1]`); anything else gets `403`. Traffic that does not look like HTTP (TLS,
+  `*.localhost`, `[::1]`); anything else gets `403`. Only the first request of a connection is
+  checked: a browser never reuses a connection for another host name, so later requests on it carry
+  the same `Host`, while a local program that sends others is not what the check is for. Traffic that does not look like HTTP (TLS,
   other protocols) is passed on unchanged, and the **VM backend has no such check** (QEMU forwards
   raw TCP): there a dev server that checks `Host` itself (Vite's `server.allowedHosts`) is the
   protection. Plain cross-site requests (a page that `fetch`es your loopback port, a form that
