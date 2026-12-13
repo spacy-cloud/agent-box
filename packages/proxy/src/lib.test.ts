@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   blockedReason,
+  clientAllowed,
   compileAllowEntry,
   formatIp,
   isBlockedAddress,
@@ -481,6 +482,7 @@ describe('validateProxyConfig', () => {
       ok: true,
       config: {
         listen: { host: '0.0.0.0', port: 3128 },
+        clients: [],
         allow: ['example.com'],
         blockPrivate: true,
         privateExceptions: [],
@@ -598,5 +600,36 @@ describe('validateProxyConfig', () => {
     });
     expect(r.ok).toBe(false);
     expect(JSON.stringify(r)).not.toContain(secret);
+  });
+});
+
+describe('clients (who may use the proxy)', () => {
+  it('validates the client CIDRs', () => {
+    const ok = validateProxyConfig({ allow: [], clients: ['172.27.0.0/16', 'fd00::/64'] });
+    expect(ok.ok && ok.config.clients).toEqual(['172.27.0.0/16', 'fd00::/64']);
+    for (const bad of [['nope'], 'x', [1], ['10.0.0.0/33']]) {
+      const r = validateProxyConfig({ allow: [], clients: bad });
+      expect(r.ok, JSON.stringify(bad)).toBe(false);
+    }
+    expect(validateProxyConfig({ allow: [], clients: Array(65).fill('10.0.0.0/8') }).ok).toBe(
+      false,
+    );
+  });
+
+  it('admits only addresses inside the client networks', () => {
+    const c = ['172.27.0.0/16'];
+    expect(clientAllowed('172.27.0.3', c)).toBe(true);
+    expect(clientAllowed('::ffff:172.27.0.3', c)).toBe(true);
+    expect(clientAllowed('172.18.0.1', c)).toBe(false); // the host on the egress network
+    expect(clientAllowed('172.18.0.5', c)).toBe(false); // another proxy
+    expect(clientAllowed('127.0.0.1', c)).toBe(false);
+    expect(clientAllowed('::1', c)).toBe(false);
+    expect(clientAllowed(undefined, c)).toBe(false);
+    expect(clientAllowed('garbage', c)).toBe(false);
+  });
+
+  it('without client networks everyone who reaches the proxy may use it (VM backend, tests)', () => {
+    expect(clientAllowed('127.0.0.1', [])).toBe(true);
+    expect(clientAllowed(undefined, [])).toBe(true);
   });
 });

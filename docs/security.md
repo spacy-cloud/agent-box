@@ -195,7 +195,9 @@ Three modes: `none` (default), `allowlist` and `open`.
 
 1. The sandbox is attached to an **internal network** with no gateway and no route outward.
 2. A **proxy sidecar** is attached to that network and to an external one. It only forwards
-   allowed destinations.
+   allowed destinations, and it only serves clients from the subnet of its sandbox's internal
+   network: a connection from the external side (the host, another proxy) is closed before a
+   request is read, so nobody else can use the sandbox's allowlist or its injected secrets.
 3. `HTTP_PROXY`/`HTTPS_PROXY` are set in the sandbox. Because no other route exists, a program
    cannot bypass the proxy.
 4. Every request (destination, time, allowed or denied) is recorded.

@@ -145,9 +145,14 @@ export async function ensureProxyImage(
 }
 
 /** The JSON the proxy reads from `/etc/abox-proxy/config.json`. Contains secrets: file only. */
-export function proxyConfigJson(net: NetworkSpec): string {
+export function proxyConfigJson(net: NetworkSpec, clients: readonly string[]): string {
+  if (clients.length === 0) {
+    // without them the proxy would serve anyone who reaches it, injected secrets included
+    throw new AboxError('internal', 'The egress proxy needs the subnet of its sandbox network');
+  }
   return JSON.stringify({
     listen: { host: '0.0.0.0', port: PROXY_PORT },
+    clients,
     allow: net.allow,
     blockPrivate: net.blockPrivate,
     privateExceptions: net.privateExceptions,

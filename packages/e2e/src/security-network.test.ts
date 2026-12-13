@@ -6,6 +6,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { lookup } from 'node:dns/promises';
+import { connect } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -629,6 +630,39 @@ network: { mode: allowlist, allow: ['example.com:8443'] }
         expect(r.stdout, `${cmd}\n${r.stdout}`).not.toContain('ANSWER');
         expect(r.stdout, cmd).not.toMatch(/^\d+\.\d+\.\d+\.\d+\s+\S+/m);
       }
+    });
+
+    it('the proxy serves only its own sandbox: a client on the host is cut off before any request', async () => {
+      const proxyIp = (
+        await docker([
+          'inspect',
+          '--format',
+          '{{(index .NetworkSettings.Networks "abox-egress").IPAddress}}',
+          `abox-proxy-${short}`,
+        ])
+      ).stdout.trim();
+      expect(proxyIp).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
+      // From the host's network namespace (a rootful engine routes to container addresses).
+      const answer = await new Promise<string>((resolve) => {
+        const sock = connect({ host: proxyIp, port: 3128 });
+        let data = '';
+        sock.setTimeout(5000, () => {
+          sock.destroy();
+          resolve(`timeout:${data}`);
+        });
+        sock.on('connect', () =>
+          sock.write('CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n'),
+        );
+        sock.on('data', (c: Buffer) => (data += c.toString('utf8')));
+        sock.on('error', (e: NodeJS.ErrnoException) => resolve(`error:${e.code ?? ''}:${data}`));
+        sock.on('close', () => resolve(`closed:${data}`));
+      });
+      expect(answer, 'the proxy answered a client outside its sandbox network').not.toMatch(
+        /HTTP\/1\.\d/,
+      );
+      // and the sandbox itself still uses it
+      const own = await probe(id, 'http://example.com/');
+      expect(own.text).not.toMatch(/Connection refused|reset by peer/i);
     });
 
     it('another sandbox and its proxy are not reachable from this one', async () => {
