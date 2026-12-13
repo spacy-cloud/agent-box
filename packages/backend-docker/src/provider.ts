@@ -2910,6 +2910,8 @@ export class DockerProvider implements SandboxProvider {
       const extraChanges = Object.entries(this.extra).map(
         ([k, v]) => `LABEL ${k}=${JSON.stringify(v)}`,
       );
+      // A snapshot under a name that exists replaces it: the old image would be left untagged.
+      const previous = (await this.imageInspect(`${snapshotRepo(short)}:${name}`))?.Id;
       await this.docker.getContainer(c.Id).commit({
         repo: snapshotRepo(short),
         tag: name,
@@ -2923,6 +2925,15 @@ export class DockerProvider implements SandboxProvider {
           ...extraChanges,
         ].join('\n'),
       } as unknown as unknown as { repo: string });
+      if (previous !== undefined) {
+        const now = (await this.imageInspect(`${snapshotRepo(short)}:${name}`))?.Id;
+        // still in use (the sandbox was restored from it): it goes with the sandbox
+        if (now !== previous)
+          await this.docker
+            .getImage(previous)
+            .remove()
+            .catch(() => undefined);
+      }
       return `${snapshotRepo(short)}:${name}`;
     });
   }

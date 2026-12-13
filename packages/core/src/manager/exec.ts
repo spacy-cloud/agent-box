@@ -780,24 +780,33 @@ export async function snapshotSandbox(
     });
   }
   // Snapshots outlive the sandbox and only a human can remove them: an agent gets a fixed number.
+  // The name is reserved together with the count, so parallel calls cannot all slip through.
   const max = I.config.limits.maxSnapshotsPerSandbox;
-  const names = new Set(I.state.snapshots.list(id).map((s) => s.name));
-  if (ctx.kind !== 'human' && names.size >= max && !names.has(name)) {
-    I.audit(ctx.owner, 'sandbox.snapshot', {
-      sandboxId: id,
-      decision: 'deny',
-      details: { name, reason: 'snapshot limit' },
-    });
-    throw new AboxError(
-      'policy_denied',
-      `this sandbox already has ${names.size} snapshots (at most ${max} for an agent)`,
-      {
-        hint: 'Reuse the name of an existing snapshot to replace it, or ask a human to remove some with "abox snapshot rm".',
-      },
-    );
+  let reserved: string | undefined;
+  if (ctx.kind !== 'human') {
+    reserved = I.state.snapshots.reserve(id, name, max);
+    if (reserved === undefined) {
+      I.audit(ctx.owner, 'sandbox.snapshot', {
+        sandboxId: id,
+        decision: 'deny',
+        details: { name, reason: 'snapshot limit' },
+      });
+      throw new AboxError(
+        'policy_denied',
+        `this sandbox already has ${max} snapshots (at most ${max} for an agent)`,
+        {
+          hint: 'Reuse the name of an existing snapshot to replace it, or ask a human to remove some with "abox snapshot rm".',
+        },
+      );
+    }
   }
-  const snapshotId = await provider.snapshot(id, name);
-  I.state.snapshots.add({ sandboxId: id, snapshotId, name });
+  let snapshotId: string;
+  try {
+    snapshotId = await provider.snapshot(id, name);
+    I.state.snapshots.add({ sandboxId: id, snapshotId, name });
+  } finally {
+    if (reserved !== undefined) I.state.snapshots.delete(id, reserved);
+  }
   I.audit(ctx.owner, 'sandbox.snapshot', {
     sandboxId: id,
     decision: 'allow',

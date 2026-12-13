@@ -577,6 +577,36 @@ describe('snapshot limit for agents', () => {
     expect(denied).toEqual([expect.objectContaining({ name: 'three', reason: 'snapshot limit' })]);
   });
 
+  it('parallel calls cannot pass the limit together', async () => {
+    const a = await setup({
+      fake: { capabilities: { snapshots: true } },
+      config: parseConfig('limits:\n  maxSnapshotsPerSandbox: 2\n'),
+    });
+    const id = await newBox(a, A);
+    const results = await Promise.allSettled(
+      ['p1', 'p2', 'p3', 'p4', 'p5'].map((n) => a.snapshot(A, id, n)),
+    );
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
+    const names = (await a.listSnapshots(A, id)).map((s) => s.name);
+    expect(new Set(names).size).toBe(2);
+    expect(names.some((n) => n.startsWith('pending'))).toBe(false);
+  });
+
+  it('a failed snapshot does not use up a place', async () => {
+    const a = await setup({
+      fake: { capabilities: { snapshots: true } },
+      config: parseConfig('limits:\n  maxSnapshotsPerSandbox: 1\n'),
+    });
+    const id = await newBox(a, A);
+    const fake = fakeOf(env);
+    const real = fake.snapshot!.bind(fake);
+    fake.snapshot = () => Promise.reject(new AboxError('backend_error', 'disk full'));
+    await expect(a.snapshot(A, id, 'first')).rejects.toMatchObject({ code: 'backend_error' });
+    fake.snapshot = real;
+    await expect(a.snapshot(A, id, 'ok')).resolves.toBeDefined();
+    expect((await a.listSnapshots(A, id)).map((s) => s.name)).toEqual(['ok']);
+  });
+
   it('defaults to 10', () => {
     expect(parseConfig('').limits.maxSnapshotsPerSandbox).toBe(10);
   });

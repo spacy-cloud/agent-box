@@ -7,7 +7,7 @@
  *
  * (6 = CLI json/exit codes and 8 = Podman are not testable here; see README.)
  */
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -678,6 +678,22 @@ resources: { cpus: 1, memory: 256m, disk: 1g, ttl: 30m }
       const r = await sh(ctx, A, id, 'cat /workspace/f.txt; ls /workspace');
       expect(r.stdout).toContain('v1');
       expect(r.stdout).not.toContain('g.txt');
+    }, 120_000);
+
+    it('a snapshot under an existing name replaces it and leaves no untagged image', async () => {
+      const c = await ctx.create(A, { template: 'alpine-min', workspace: { mode: 'empty' } });
+      const id = c.sandbox.id;
+      await sh(ctx, A, id, 'echo v1 > /workspace/f.txt');
+      const { snapshotId } = await ctx.abox.snapshot(A, id, 'same');
+      const first = execFileSync('docker', ['image', 'inspect', '-f', '{{.Id}}', snapshotId], {
+        encoding: 'utf8',
+      }).trim();
+      await sh(ctx, A, id, 'echo v2 > /workspace/f.txt');
+      await ctx.abox.snapshot(A, id, 'same');
+      const gone = spawnSync('docker', ['image', 'inspect', first], { encoding: 'utf8' });
+      expect(gone.status, 'the replaced snapshot image is removed').not.toBe(0);
+      await ctx.abox.restore(A, id, 'same');
+      expect((await sh(ctx, A, id, 'cat /workspace/f.txt')).stdout).toContain('v2');
     }, 120_000);
 
     it('process backend: snapshot and restore work end to end', async () => {
