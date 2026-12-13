@@ -1682,6 +1682,11 @@ export class DockerProvider implements SandboxProvider {
         Init: true,
         IpcMode: 'private',
         RestartPolicy: { Name: 'no' },
+        // The proxy logs every request: bounded on disk, and below the read limit of an engine
+        // response, so `docker logs` of a busy proxy stays readable.
+        ...(this.engine === 'docker'
+          ? { LogConfig: { Type: 'json-file', Config: { 'max-size': '8m', 'max-file': '3' } } }
+          : {}),
       },
       NetworkingConfig: { EndpointsConfig: { [intName]: { Aliases: [PROXY_ALIAS] } } },
     };
@@ -1807,15 +1812,23 @@ export class DockerProvider implements SandboxProvider {
     const pc = this.docker.getContainer(proxyId);
     const info = await pc.inspect();
     if (info.State.Running) return false;
-    const readyCount = (log: string): number =>
-      log.split('\n').filter((l) => parseProxyLine(l)?.event === 'ready').length;
-    // Logs survive restarts: wait for one more ready line than before this start.
-    const before = readyCount(await this.readLogs(proxyId));
+    // Logs survive restarts: only a ready line of this start counts. Only the log since this start
+    // is read, so a long log (the proxy logs every request) is never read whole.
     await pc.start();
+    const startedMs = Date.parse((await pc.inspect()).State.StartedAt ?? '');
+    const known = Number.isFinite(startedMs);
+    const readyNow = (log: string): boolean =>
+      log.split('\n').some((l) => {
+        const o = parseProxyLine(l);
+        return o?.event === 'ready' && (!known || (typeof o.ts === 'number' && o.ts >= startedMs));
+      });
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      const logs = await this.readLogs(proxyId);
-      if (readyCount(logs) > before) return true;
+      const logs = await this.readLogs(
+        proxyId,
+        known ? { since: Math.floor(startedMs / 1000) } : { tail: 200 },
+      );
+      if (readyNow(logs)) return true;
       const st = (await pc.inspect()).State;
       if (!st.Running) {
         throw new AboxError(

@@ -95,7 +95,8 @@ function statusError(
  * Bounds what the engine client reads into memory from an engine that is not trusted to be
  * well-behaved (a remote host over ssh). docker-modem buffers every non-stream answer and the
  * body of every error without a limit; here both go through `readLimited` instead. Streams
- * (logs, archives, exec) are handed on unchanged: their readers apply their own limits.
+ * (logs, archives, exec, pull and build progress) are handed on unchanged: their readers apply
+ * their own limits (pull and build: `followJsonLines` in build.ts, bounded per line).
  */
 export function limitEngineResponses(
   docker: Docker,
