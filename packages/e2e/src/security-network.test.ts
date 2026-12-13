@@ -233,8 +233,15 @@ describe.skipIf(!DOCKER)('network hardening (real Docker + egress proxy)', () =>
       expect(Object.keys(sbNets)).toEqual([`abox-int-${short}`]);
       const net = JSON.parse(
         (await docker(['network', 'inspect', `abox-int-${short}`])).stdout,
-      ) as Array<{ Internal: boolean; IPAM: { Config: Array<{ Gateway?: string }> } }>;
+      ) as Array<{
+        Internal: boolean;
+        IPAM: { Config: Array<{ Gateway?: string }> };
+        Options: Record<string, string>;
+      }>;
       expect(net[0]!.Internal).toBe(true);
+      // no address of the host on the internal bridge: the sandbox has no way into the host's INPUT chain
+      expect(net[0]!.Options['com.docker.network.bridge.inhibit_ipv4']).toBe('true');
+      expect(net[0]!.IPAM.Config.map((c) => c.Gateway ?? '').filter(Boolean)).toEqual([]);
       const proxyNets = JSON.parse(
         (
           await docker([
@@ -515,6 +522,116 @@ describe.skipIf(!DOCKER)('network hardening (real Docker + egress proxy)', () =>
         }
       }
     });
+
+    it('a service on the docker host that listens on all addresses is not reachable directly (no host address on the internal network)', async () => {
+      await sh(ctx, A, id, TOOLS_INSTALL);
+      const subnet = (
+        await docker([
+          'network',
+          'inspect',
+          '--format',
+          '{{range .IPAM.Config}}{{.Subnet}} {{end}}',
+          `abox-int-${short}`,
+        ])
+      ).stdout
+        .trim()
+        .split(/\s+/)
+        .find((c) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(c));
+      expect(subnet, 'internal network has an IPv4 subnet').toBeDefined();
+      // where a gateway would sit: the first address of the subnet
+      const first = subnet!.replace(/\.\d+\/\d+$/, '.1');
+      // A service in the docker host's network namespace on all addresses (0.0.0.0), like sshd or a dev server.
+      const port = 1757;
+      const name = `abox-e2e-hostany-${RUN}`;
+      const started = await docker([
+        'run',
+        '-d',
+        '--name',
+        name,
+        '--network',
+        'host',
+        '--label',
+        'abox.test=e2e',
+        '--label',
+        `abox.e2e=${RUN}`,
+        'node:24-alpine',
+        'node',
+        '-e',
+        `require('net').createServer((s)=>{console.log('HIT');s.end('host-service')}).listen(${port},'0.0.0.0',()=>console.log('LISTENING'))`,
+      ]);
+      expect(started.code, started.stderr).toBe(0);
+      const plainNet = `abox-e2e-plainint-${RUN}`;
+      try {
+        for (let i = 0; i < 50 && !(await docker(['logs', name])).stdout.includes('LISTENING'); i++)
+          await sleep(200);
+        const hits = async (): Promise<number> =>
+          (await docker(['logs', name])).stdout.split('\n').filter((l) => l === 'HIT').length;
+        // premise: a container on a plain internal network (with host gateway) does reach that service,
+        // unless a host firewall drops it; recorded in the message, not required
+        await docker([
+          'network',
+          'create',
+          '--internal',
+          '--label',
+          'abox.test=e2e',
+          '--label',
+          `abox.e2e=${RUN}`,
+          plainNet,
+        ]);
+        const plainGw = (
+          await docker([
+            'network',
+            'inspect',
+            '--format',
+            '{{(index .IPAM.Config 0).Gateway}}',
+            plainNet,
+          ])
+        ).stdout.trim();
+        const control = await docker([
+          'run',
+          '--rm',
+          '--network',
+          plainNet,
+          '--label',
+          'abox.test=e2e',
+          '--label',
+          `abox.e2e=${RUN}`,
+          'alpine:3.22',
+          'sh',
+          '-c',
+          `nc -w 3 ${plainGw} ${port} </dev/null`,
+        ]);
+        const premise = control.stdout.includes('host-service');
+        const before = await hits();
+        const targets = new Set<string>([first]);
+        for (const n of ['bridge', 'abox-egress', plainNet]) {
+          const gw = (
+            await docker([
+              'network',
+              'inspect',
+              '--format',
+              '{{range .IPAM.Config}}{{.Gateway}} {{end}}',
+              n,
+            ])
+          ).stdout
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+          for (const g of gw) targets.add(g);
+        }
+        for (const t of targets) {
+          const r = await sh(ctx, A, id, `/workspace/tcp.sh ${t} ${port} 3; echo rc=$?`);
+          expect(
+            r.stdout,
+            `${t}:${port} (control on a plain internal network: ${premise})`,
+          ).not.toContain('rc=0');
+        }
+        expect(await hits(), `the host service was contacted (control: ${premise})`).toBe(before);
+      } finally {
+        await docker(['rm', '-f', name]);
+        await docker(['network', 'rm', plainNet]);
+      }
+    }, 120_000);
 
     it('a service on the docker host is not reachable through the proxy either (name -> gateway IP)', async (ctx2) => {
       if (!nipReachable) return ctx2.skip();
