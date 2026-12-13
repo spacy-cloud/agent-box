@@ -23,7 +23,7 @@ Procedure:
 Rules:
 
 - On \`policy_denied\` do not work around the limit. Use \`access_request\` with a clear reason or tell the human.
-- On \`pending_approval\` tell the human to run \`abox approvals approve <approval_id>\` (or use the GUI), then retry with the same \`request_id\`.
+- On \`pending_approval\` tell the human to decide in their terminal (\`abox approvals approve <approval_id>\`) or in the abox app; never run it yourself, then retry with the same \`request_id\`.
 - Never put secrets into a sandbox.
 - Humans can inspect with \`abox ls\`, \`abox shell <id>\`, \`abox export <id> --format diff\`, and clean up with \`abox rm <id>\`.
 `;

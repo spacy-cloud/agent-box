@@ -235,6 +235,88 @@ describe('agent-kit plugin', () => {
     });
   });
 
+  describe('guard-abox-admin hook', () => {
+    const script = join(root, 'hooks', 'guard-abox-admin.sh');
+    const env = { PATH: process.env['PATH'] ?? '/usr/bin:/bin' };
+    const call = (input: object, extra: Record<string, string> = {}) =>
+      spawnSync('sh', [script], {
+        input: JSON.stringify(input),
+        env: { ...env, ...extra },
+        encoding: 'utf8',
+        timeout: 5000,
+      });
+    const bash = (command: string) => ({ tool_name: 'Bash', tool_input: { command } });
+
+    it('is wired as PreToolUse on Bash and the file tools, and the script is executable', () => {
+      const hooks = readJson(join(root, 'hooks', 'hooks.json')) as {
+        hooks: { PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string }> }> };
+      };
+      const entry = hooks.hooks.PreToolUse.find((e) =>
+        e.hooks.some((h) => h.command.includes('hooks/guard-abox-admin.sh')),
+      );
+      expect(entry?.matcher.split('|')).toEqual(
+        expect.arrayContaining(['Bash', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit']),
+      );
+      expect(() => accessSync(script, constants.X_OK)).not.toThrow();
+    });
+
+    it.each([
+      ['abox approvals approve 1b2c', true],
+      ['abox approvals deny 1b2c --note no', true],
+      ['ABOX_HOME=/tmp/h /usr/local/bin/abox --json approvals approve 1b2c', true],
+      ['cd proj && abox approvals approve 1b2c', true],
+      ['abox policy edit', true],
+      ['abox network allow local/1234 pypi.org --permanent', true],
+      ['abox token create agent-a', true],
+      ['abox token revoke t1', true],
+      ['abox secret set github-token', true],
+      ['npx abox create node-dev --workspace . --yes', true],
+      ['abox run python-dev -y -- pytest', true],
+      ['printf x > ~/.config/abox/policy.yaml', true],
+      ['abox approvals ls', false],
+      ['abox approvals show 1b2c', false],
+      ['abox policy show', false],
+      ['abox network log local/1234', false],
+      ['abox token ls', false],
+      ['abox create node-dev --workspace .', false],
+      ['abox ls | grep approvals', false],
+      ['git commit -m "approvals approve flow"', false],
+      ['cat docs/policy.yaml', false],
+    ])('"%s" is refused=%s', (command, refused) => {
+      const r = call(bash(command));
+      expect(r.status).toBe(0);
+      if (refused) {
+        const out = JSON.parse(r.stdout) as { hookSpecificOutput: Record<string, unknown> };
+        expect(out.hookSpecificOutput['hookEventName']).toBe('PreToolUse');
+        expect(out.hookSpecificOutput['permissionDecision']).toBe('deny');
+        expect(String(out.hookSpecificOutput['permissionDecisionReason'])).toContain('human');
+      } else {
+        expect(r.stdout).toBe('');
+      }
+    });
+
+    it('refuses writing the policy file with the file tools', () => {
+      const r = call({
+        tool_name: 'Write',
+        tool_input: { file_path: '/home/u/.config/abox/policy.yaml', content: 'version: 1' },
+      });
+      expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
+      const other = call({
+        tool_name: 'Edit',
+        tool_input: { file_path: '/home/u/proj/src/a.ts', old_string: 'a', new_string: 'b' },
+      });
+      expect(other.stdout).toBe('');
+    });
+
+    it('is on by default and off with ABOX_HOOK_GUARD=0', () => {
+      const off = call(bash('abox approvals approve 1b2c'), { ABOX_HOOK_GUARD: '0' });
+      expect(off.status).toBe(0);
+      expect(off.stdout).toBe('');
+      const on = call(bash('abox approvals approve 1b2c'), { ABOX_HOOK_GUARD: '1' });
+      expect(on.stdout).toContain('"deny"');
+    });
+  });
+
   describe('check-abox SessionStart hook', () => {
     const script = join(root, 'hooks', 'check-abox.sh');
     const sh = '/bin/sh';
