@@ -35,6 +35,13 @@ export function AskpassHost() {
   );
 }
 
+/**
+ * A prompt that asks for the passphrase or PIN of a key. ssh asks for it itself, but during a
+ * keyboard-interactive login the server chooses the prompt text and can imitate it; abox cannot
+ * tell the two apart, so the dialog says so.
+ */
+const KEY_SECRET = /passphrase|\bPIN\b/i;
+
 export function AskpassDialog(props: { req: AskpassEvent; onDone(): void }) {
   const { t, notify } = useApp();
   const { req } = props;
@@ -104,6 +111,9 @@ export function AskpassDialog(props: { req: AskpassEvent; onDone(): void }) {
         {req.mode === 'refused' ? <Banner tone="warn">{t('askpass.refused')}</Banner> : null}
         <h3 className="h-small">{t('askpass.prompt')}</h3>
         <ScrollText text={req.prompt} label={t('askpass.prompt')} empty="—" />
+        {req.mode === 'secret' && KEY_SECRET.test(req.prompt) ? (
+          <Banner tone="warn">{t('askpass.keySecret')}</Banner>
+        ) : null}
         {req.mode === 'secret' ? (
           <>
             <div className="field">

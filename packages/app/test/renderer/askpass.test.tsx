@@ -44,6 +44,26 @@ const answers = (calls: Array<{ channel: string; input: unknown }>) =>
   calls.filter((c) => c.channel === 'askpass:answer').map((c) => c.input);
 
 describe('ssh passphrase dialog', () => {
+  it('warns that a server can imitate a key passphrase or PIN question, not for other prompts', async () => {
+    const { emit } = bridge();
+    renderApp(<AskpassHost />);
+    const warning = 'Während der Anmeldung kann ein Server hier beliebigen Text zeigen';
+    await emit('evt:askpass', secret());
+    let dlg = await screen.findByRole('dialog');
+    expect(dlg.textContent).toContain(warning);
+    await emit('evt:askpass-end', { id: REQ });
+    await emit(
+      'evt:askpass',
+      secret({ prompt: 'Enter PIN for ED25519-SK key /home/u/.ssh/id_sk: ' }),
+    );
+    dlg = await screen.findByRole('dialog');
+    expect(dlg.textContent).toContain(warning);
+    await emit('evt:askpass-end', { id: REQ });
+    await emit('evt:askpass', secret({ prompt: 'Verification code: ' }));
+    dlg = await screen.findByRole('dialog');
+    expect(dlg.textContent).not.toContain(warning);
+  });
+
   it('opens as an own dialog for the prompt, with the session named and the prompt labelled as ssh text', async () => {
     const { emit } = bridge();
     renderApp(<AskpassHost />);

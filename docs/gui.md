@@ -739,6 +739,10 @@ from ssh (it can contain text from the server).
   written to the audit log or to any file; the field is cleared when you submit. A prompt that nobody
   answers ends after 120 seconds, and closing the window, reloading or leaving the app cancels it.
 - Yes/no questions and touch hints (a security key) have their own forms.
+- **A server can imitate a key question.** During a keyboard-interactive login the server chooses the
+  prompt text, so it can show "Enter passphrase for key ..." too; abox cannot tell that from ssh's own
+  question. When a prompt asks for a passphrase or PIN, the dialog says so: answer only when you
+  expect that question, otherwise cancel.
 - **Host-key questions are never answered here.** abox's ssh is strict about host keys; a new or
   changed key is confirmed in the Hosts view by its fingerprint. If ssh asks anyway, the dialog says so
   and the session ends.
