@@ -91,7 +91,7 @@ A connection acts as exactly one **agent context**, taken from `--agent` (stdio)
   `--agent`) can pick a more privileged context if the policy defines one. For stronger separation
   use [HTTP with one token per agent](#http): the token decides the context and is stored only as a
   hash. Keep client configurations out of the agent's reach and define only the contexts you need.
-  The same goes for the environment the entry sets: `ABOX_HOME` or `XDG_CONFIG_HOME` there make
+  The same goes for the environment the entry sets: `ABOX_HOME`, `XDG_CONFIG_HOME` or `HOME` there make
   the server read another `policy.yaml`; it then says so on stderr when it starts.
   See [security.md](security.md#policy-audit-and-agents).
 - An agent sees and affects **only its own sandboxes**, processes, logs, approvals and audit

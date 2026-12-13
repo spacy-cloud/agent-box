@@ -69,20 +69,29 @@ describe('ensureDirs', () => {
 describe('configOverride', () => {
   const home = '/home/u';
   it('is undefined for the default location', () => {
-    expect(configOverride({ HOME: home })).toBeUndefined();
-    expect(configOverride({ HOME: home, XDG_CONFIG_HOME: `${home}/.config` })).toBeUndefined();
-    expect(configOverride({ HOME: home, ABOX_HOME: '  ' })).toBeUndefined();
+    expect(configOverride({ HOME: home }, home)).toBeUndefined();
+    expect(
+      configOverride({ HOME: home, XDG_CONFIG_HOME: `${home}/.config` }, home),
+    ).toBeUndefined();
+    expect(configOverride({ HOME: home, ABOX_HOME: '  ' }, home)).toBeUndefined();
   });
   it('names the directory, the default and the variable that moved it', () => {
-    expect(configOverride({ HOME: home, ABOX_HOME: '/tmp/x' })).toEqual({
+    expect(configOverride({ HOME: home, ABOX_HOME: '/tmp/x' }, home)).toEqual({
       configDir: '/tmp/x/config',
       defaultConfigDir: `${home}/.config/abox`,
       vars: ['ABOX_HOME'],
     });
-    expect(configOverride({ HOME: home, XDG_CONFIG_HOME: '/srv/cfg' })).toEqual({
+    expect(configOverride({ HOME: home, XDG_CONFIG_HOME: '/srv/cfg' }, home)).toEqual({
       configDir: '/srv/cfg/abox',
       defaultConfigDir: `${home}/.config/abox`,
       vars: ['XDG_CONFIG_HOME'],
+    });
+  });
+  it('also notices a HOME other than the home directory of the account', () => {
+    expect(configOverride({ HOME: '/srv/agent-home' }, home)).toEqual({
+      configDir: '/srv/agent-home/.config/abox',
+      defaultConfigDir: `${home}/.config/abox`,
+      vars: ['HOME'],
     });
   });
 });

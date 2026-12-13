@@ -1,5 +1,5 @@
 import { chmodSync, mkdirSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
 /** All filesystem locations abox uses. Resolved once, passed around explicitly. */
@@ -40,20 +40,32 @@ function homeOf(env: NodeJS.ProcessEnv): string {
 /** Environment variables that move the abox configuration away from the default. */
 const CONFIG_OVERRIDES = ['ABOX_HOME', 'XDG_CONFIG_HOME'] as const;
 
+/** The home directory of the user account (from the user database, not from `$HOME`). */
+function accountHome(): string {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return homedir();
+  }
+}
+
 /**
  * When `env` puts the configuration (policy, tokens, hosts) somewhere else than it would be
- * without `ABOX_HOME` / `XDG_CONFIG_HOME`: the directory used, the default one and the
- * variables responsible. `undefined` when they are the same. Pure.
+ * without `ABOX_HOME` / `XDG_CONFIG_HOME` and with the account's own `HOME`: the directory used,
+ * the default one and the variables responsible. `undefined` when they are the same.
+ * Pure apart from reading the account's home directory (pass `home` to avoid that).
  */
 export function configOverride(
   env: NodeJS.ProcessEnv = process.env,
+  home: string = accountHome(),
 ): { configDir: string; defaultConfigDir: string; vars: string[] } | undefined {
-  const plain: NodeJS.ProcessEnv = { ...env };
+  const plain: NodeJS.ProcessEnv = { ...env, HOME: home };
   for (const v of CONFIG_OVERRIDES) delete plain[v];
   const configDir = resolvePaths(env).configDir;
   const defaultConfigDir = resolvePaths(plain).configDir;
   if (configDir === defaultConfigDir) return undefined;
-  const vars = CONFIG_OVERRIDES.filter((v) => (env[v] ?? '').trim() !== '');
+  const vars: string[] = CONFIG_OVERRIDES.filter((v) => (env[v] ?? '').trim() !== '');
+  if (env['HOME'] !== undefined && env['HOME'] !== home) vars.push('HOME');
   return { configDir, defaultConfigDir, vars };
 }
 

@@ -888,7 +888,7 @@ of this documentation; it will be published per release alongside the changelog.
   decides the context, and it is stored only as a hash. Keep client configurations out of the
   sandbox workspace and out of reach of the agent, and define only the contexts you need.
 - **The environment of a stdio MCP server decides which configuration applies.** An MCP entry can
-  set `ABOX_HOME` or `XDG_CONFIG_HOME`; the server then reads `policy.yaml` and tokens from there.
+  set `ABOX_HOME`, `XDG_CONFIG_HOME` or `HOME`; the server then reads `policy.yaml` and tokens from there.
   The server says so on stderr (the client's MCP log) when it starts with a configuration other
   than the default. Check the `env` of abox entries in client configurations.
 - **Never write an HTTP token into a project file.** `.mcp.json` in a project ends up in every
