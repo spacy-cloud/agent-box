@@ -676,3 +676,56 @@ describe('export: absolute symlinks the project already had', () => {
     expect(r.files).toMatchObject([{ path: 'link-dir', status: 'deleted', kind: 'symlink' }]);
   });
 });
+
+describe('mount of a folder that is no git repository', () => {
+  it('reports a .git the sandbox created there, loudly, and does not export it', async () => {
+    const root = await tmp();
+    const dir = join(root, 'plain');
+    await write(join(dir, 'x.txt'), 'x\n');
+    const r = await prepareWorkspace({
+      ...common,
+      mode: 'mount',
+      source: dir,
+      sandboxDir: join(root, 'sb'),
+    });
+    // what a sandbox can do through the writable mount
+    await write(join(dir, '.git/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, '.git/config'), '[core]\n\tfsmonitor = touch /tmp/never\n');
+    await write(join(dir, 'x.txt'), 'y\n');
+    const res = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp'),
+    });
+    expect(res.flagged).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '.git', reason: expect.stringMatching(/^NEW \.git/) }),
+      ]),
+    );
+    expect(res.warnings.join('\n')).toMatch(/created .*\.git.*Delete it/);
+    expect(res.files.map((f) => f.path)).toEqual(['x.txt']);
+  });
+
+  it('says nothing about .git when the sandbox did not create one', async () => {
+    const root = await tmp();
+    const dir = join(root, 'plain');
+    await write(join(dir, 'x.txt'), 'x\n');
+    const r = await prepareWorkspace({
+      ...common,
+      mode: 'mount',
+      source: dir,
+      sandboxDir: join(root, 'sb'),
+    });
+    await write(join(dir, 'x.txt'), 'y\n');
+    const res = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp'),
+    });
+    expect(res.flagged.some((f) => f.path === '.git' || f.path.startsWith('.git/'))).toBe(false);
+  });
+});

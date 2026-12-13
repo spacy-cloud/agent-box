@@ -377,7 +377,19 @@ async function doExport(
   // 4. .git-like entries and skipped items ----------------------------------------
   for (const g of snap.walk.gitEntries) {
     if (g === '.git') {
-      if (live) continue; // verified through the marker above
+      if (live && record.gitMarker) continue; // verified through the marker above
+      if (live) {
+        // A mount of a folder that was no git repository: the sandbox created this .git in your
+        // project. git on the host (a shell prompt, an editor) reads its config and runs what it says.
+        flagged.push({
+          path: '.git',
+          reason:
+            'NEW .git created by the sandbox in your project folder (it was not a git repository): delete it before you run git there, git would run what its config and hooks say',
+        });
+        warnings.push(
+          `the sandbox created ${join(treeRoot, '.git')}; it was not there when the sandbox was created. Delete it before you use git in that folder.`,
+        );
+      }
       flagged.push(...(await scanSandboxGitDir(join(treeRoot, '.git'))));
       continue;
     }

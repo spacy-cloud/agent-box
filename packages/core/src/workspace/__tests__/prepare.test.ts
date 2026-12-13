@@ -92,6 +92,89 @@ describe('prepareWorkspace', () => {
   });
 
   describe('mount', () => {
+    describe('code that git on the host takes from the work tree', () => {
+      const mountOf = async (src: string, sandboxDir: string, access: 'rw' | 'ro' = 'rw') =>
+        prepareWorkspace({ ...common, access, mode: 'mount', source: src, sandboxDir });
+      const readonly = (r: Awaited<ReturnType<typeof mountOf>>): string[] =>
+        r.delivery.kind === 'bind' ? (r.delivery.readonlySubpaths ?? []) : [];
+
+      it('mounts the top-level entry holding core.hooksPath read-only (husky-style .husky/_)', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, '.husky/_/pre-commit'), '#!/bin/sh\n');
+        git(src, 'config', 'core.hooksPath', '.husky/_');
+        const r = await mountOf(src, sandboxDir);
+        // .husky, not .husky/_: a directory above a mount point could be renamed away
+        expect(readonly(r)).toEqual(['.git', '.husky']);
+        expect(r.record.readonlySubpaths).toEqual(['.git', '.husky']);
+        expect(r.warnings.join('\n')).toMatch(
+          /\.husky is read-only in the sandbox.*\.husky\/_ \(core\.hooksPath\)/,
+        );
+      });
+
+      it('protects a hooks directory that does not exist yet when its parent does', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, '.husky/pre-commit'), 'npm test\n');
+        git(src, 'config', 'core.hooksPath', '.husky/_');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toEqual(['.git', '.husky']);
+        expect(r.warnings.join('\n')).not.toMatch(/does not exist yet/);
+      });
+
+      it('warns when core.hooksPath points to a work-tree directory that does not exist yet', async () => {
+        const { src, sandboxDir } = await setup();
+        git(src, 'config', 'core.hooksPath', 'githooks');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toEqual(['.git']);
+        expect(r.warnings.join('\n')).toMatch(
+          /core\.hooksPath points to githooks .*does not exist yet/,
+        );
+      });
+
+      it('protects programs named by config keys and config files included from the work tree', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'tools/fsm.sh'), '#!/bin/sh\n');
+        await write(join(src, 'tools/pager'), '#!/bin/sh\n');
+        await write(join(src, 'repo.gitconfig'), '[core]\n\tpager = ./tools/pager\n');
+        git(src, 'config', 'core.fsmonitor', './tools/fsm.sh');
+        git(src, 'config', 'include.path', '../repo.gitconfig');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(['.git', 'repo.gitconfig', 'tools'].sort());
+      });
+
+      it('reads core.hooksPath from the global git config too', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, '.githooks/pre-commit'), '#!/bin/sh\n');
+        const global = join(root, 'global.gitconfig');
+        await write(global, '[core]\n\thooksPath = .githooks\n');
+        const before = process.env['GIT_CONFIG_GLOBAL'];
+        process.env['GIT_CONFIG_GLOBAL'] = global;
+        try {
+          expect(readonly(await mountOf(src, sandboxDir))).toEqual(['.git', '.githooks']);
+        } finally {
+          if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL'];
+          else process.env['GIT_CONFIG_GLOBAL'] = before;
+        }
+      });
+
+      it('ignores paths under .git and outside the work tree, and booleans', async () => {
+        const { src, sandboxDir } = await setup();
+        git(src, 'config', 'core.hooksPath', '.git/hooks');
+        git(src, 'config', 'core.fsmonitor', 'true');
+        git(src, 'config', 'core.pager', '/usr/bin/less');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toEqual(['.git']);
+        expect(r.warnings.join('\n')).not.toMatch(/core\./);
+      });
+
+      it('a read-only mount needs nothing extra', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, '.husky/_/pre-commit'), '#!/bin/sh\n');
+        git(src, 'config', 'core.hooksPath', '.husky/_');
+        const r = await mountOf(src, sandboxDir, 'ro');
+        expect(r.warnings.join('\n')).not.toMatch(/hooksPath/);
+      });
+    });
+
     it('binds the source with .git read-only and records host-owned baseline', async () => {
       const { src, sandboxDir } = await setup();
       const r = await prepareWorkspace({ ...common, mode: 'mount', source: src, sandboxDir });
@@ -157,6 +240,8 @@ describe('prepareWorkspace', () => {
       });
       expect(r.record.baseline.kind).toBe('git');
       expect(r.record.manifest?.files).toBe(1);
+      // the sandbox could create a .git there: said at create
+      expect(r.warnings.join('\n')).toMatch(/can create a \.git in the project folder/);
     });
 
     it('warns about a dirty source', async () => {

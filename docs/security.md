@@ -110,7 +110,24 @@ Mount checks happen in the core, not in the backend.
   data.
 - **Read-only by default.** Additional mounts are `ro` and need an approval.
 - **`.git` is read-only.** With workspace mode `mount`, `.git` (in particular `.git/hooks`) is
-  exposed read-only so a sandbox cannot plant hooks that later run on the host.
+  exposed read-only so a sandbox cannot plant hooks there that later run on the host. The same
+  goes for places in the work tree from which git on your host runs code according to the git
+  configuration (system, global and the repository's, with includes): the `core.hooksPath`
+  directory (husky and similar tools keep it in the project), programs that config keys name by a
+  path into the project (`core.fsmonitor`, pagers, editors, `diff.external`, filter, diff and merge
+  drivers, credential helpers, `gpg.program`) and config files included from the project. abox
+  mounts the **top-level entry** that contains such a place read-only (all of `.husky` for
+  `.husky/_`, all of `tools` for `tools/fsm.sh`), because a directory above a read-only mount can
+  be renamed away and recreated; `create` says which entries are read-only and why. A place whose
+  top-level entry does not exist yet cannot be protected: `create` warns, because the sandbox
+  could create it. Commands that reach a project file without naming its path (`sh tools/x.sh`)
+  are not recognised, and the `.git` of a submodule checkout is read-only but the folder above it
+  is not.
+- **A mounted folder without git.** Without a `.git` there is nothing to protect, and a sandbox
+  can create one; git on your host (also a shell prompt or an editor that runs `git status`) would
+  then run what its config says. `create` warns about it, and the export flags a `.git` that was
+  not there before as `NEW .git` with a warning; delete it before you use git in that folder.
+  (`apply` does not apply to `mount`: the changes are already in the folder.)
 - **`copy`/`sync` and `.gitignore`.** A copy leaves out what the project's `.gitignore` files and
   `.git/info/exclude` ignore (default on), in-process: git is not run for it, so nothing a
   repository configures (filters, `core.fsmonitor`, hooks) can execute. The list of tracked files is
@@ -839,7 +856,10 @@ of this documentation; it will be published per release alongside the changelog.
   are not verified; x86_64 with `/dev/kvm` only. VM tests run on the developer machine, not in CI.
 - A sandbox can see and use what its workspace contains. `copy`/`sync` copy `.git` (history,
   remote URLs, hooks) unless excluded, and everything `.gitignore` does not list (see
-  [Mounts](#mounts)); `mount` lets the sandbox edit your real files.
+  [Mounts](#mounts)); `mount` lets the sandbox edit your real files. A writable `mount` is only
+  as safe as what on the host later reads those files: besides git's own hooks and programs (made
+  read-only, see [Mounts](#mounts)), build tools, editors and their project settings, `direnv`
+  and similar tools run code from the project. Use `copy` or `worktree` for code you do not trust.
 - Repository-controlled git filter drivers configured in the user's own repository config run for
   `mount` and `worktree` workspaces on the host (hooks, fsmonitor, pagers, editors and diff
   drivers are neutralised).

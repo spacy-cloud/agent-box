@@ -5,6 +5,7 @@ import type { WorkspaceDelivery } from '../types.js';
 import { GitignoreSession } from './gitignore.js';
 import { compileExcludes } from './glob.js';
 import { captureGitMarker } from './gitmarker.js';
+import { gitCodeInWorkTree } from './gitcode.js';
 import {
   assertSafeRev,
   driverNeutralizingEnv,
@@ -302,6 +303,11 @@ async function prepareMount(
     warnings.push(
       `source is not a git repository: baseline snapshot of ${manifest.files} files taken`,
     );
+    if (input.access !== 'ro') {
+      warnings.push(
+        'the sandbox can create a .git in the project folder: git on your host (also a shell prompt or an editor) would run what its config says. The export reports a new .git; delete it before you use git there',
+      );
+    }
     return {
       delivery: {
         kind: 'bind',
@@ -366,6 +372,31 @@ async function prepareMount(
   warnings.push(
     'untracked nested git repositories inside the source stay writable for the sandbox',
   );
+  // Hooks, programs and config files that git on the host takes from the work tree: read-only too.
+  // The whole top-level entry is mounted, not just the path: a directory above a mount point can be
+  // renamed away (only the mount point itself cannot), after which the sandbox could put new files
+  // where the path used to be.
+  if (input.access !== 'ro') {
+    for (const c of await gitCodeInWorkTree(repo.gitDir, source)) {
+      const top = c.rel.split('/')[0] ?? '';
+      if (top === '') {
+        warnings.push(
+          `${c.why} points to the project folder itself: git on your host runs code from files the sandbox can change; use a copy or worktree workspace`,
+        );
+      } else if (await pathExists(join(source, top))) {
+        if (!readonlySubpaths.includes(top)) {
+          readonlySubpaths.push(top);
+          warnings.push(
+            `${top} is read-only in the sandbox: git on your host runs code from ${c.rel} (${c.why})`,
+          );
+        }
+      } else {
+        warnings.push(
+          `${c.why} points to ${c.rel} in the project, which does not exist yet: the sandbox could create it, and git on your host would run it. Create it first, or use a copy or worktree workspace`,
+        );
+      }
+    }
+  }
 
   return {
     delivery: {
