@@ -162,6 +162,18 @@ export async function classifyChange(
       add(`file mode changed (${change.oldMode} -> ${change.newMode})`);
   }
 
+  if (isLink) {
+    // A link in place of a configuration directory makes whatever it points to that configuration
+    // (`.claude -> tools/cfg` turns tools/cfg/settings.json into Claude Code's settings).
+    const target = JSON.stringify((change.symlinkTarget ?? '?').slice(0, 200));
+    const asDir = DIR_RULES.filter(([re]) => !re.test(path) && re.test(`${path}/x`));
+    for (const [, reason] of asDir)
+      add(`symlink in place of a directory, points to ${target}: ${reason}`);
+    if (asDir.length === 0 && /(^|\/)\.[^/]+$/.test(path)) {
+      add(`symlink named like a configuration directory or file, points to ${target}`);
+    }
+  }
+
   if (isLink && change.symlinkTarget !== undefined && symlinkEscapes(path, change.symlinkTarget)) {
     add(
       `symlink points outside the workspace: ${JSON.stringify(change.symlinkTarget.slice(0, 200))}`,

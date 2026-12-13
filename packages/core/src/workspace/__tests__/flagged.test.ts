@@ -52,6 +52,25 @@ describe('flagged paths: configuration of coding agents on the host', () => {
     }
   });
 
+  it('flags a symlink in place of a configuration directory', async () => {
+    const link = async (path: string, target: string): Promise<string> =>
+      (
+        await classifyChange(
+          { path, status: 'added', newMode: '120000', symlinkTarget: target },
+          none,
+        )
+      )
+        .map((f) => f.reason)
+        .join('\n');
+    expect(await link('.claude', 'tools/agentcfg')).toMatch(
+      /symlink in place of a directory, points to "tools\/agentcfg": Claude Code/,
+    );
+    expect(await link('sub/.cursor', '../x')).toMatch(/Cursor configuration/);
+    expect(await link('.github/workflows', '../ci')).toMatch(/CI workflow/);
+    expect(await link('.github', 'gh')).toMatch(/symlink named like a configuration/);
+    expect(await link('docs/latest', 'v2')).toBe('');
+  });
+
   it('a deleted agent file is not flagged (nothing runs from it)', async () => {
     expect(await reasons('.mcp.json', 'deleted')).toEqual([]);
   });
