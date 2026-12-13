@@ -252,6 +252,81 @@ describe('policy decisions', () => {
     ).toBe('pending_approval');
   });
 
+  it('an exec approval shows everything it is bound to: cwd, env (masked), stdin and timeout', async () => {
+    const S = { contextId: 'strict-agent' };
+    const sb = await createApproved(abox, S, { template: 'fake-box', workspace: EMPTY_WS });
+    const stdin = `echo hidden-script\n${'x'.repeat(1000)}\u001b[31m`;
+    const x = await abox.exec(
+      S,
+      sb.sandbox.id,
+      {
+        argv: ['./test.sh'],
+        cwd: '/workspace/other',
+        env: { MODE: 'fast', TOKEN: 'token=abc123secretvalue' },
+        stdin,
+        timeoutMs: 5000,
+      },
+      { waitForApprovalMs: 0 },
+    );
+    expect(x.status).toBe('pending_approval');
+    if (x.status !== 'pending_approval') return;
+    const view = await abox.getApproval(HUMAN, x.approvalId);
+    const req = view.request as Record<string, unknown>;
+    expect(req['command']).toBe('./test.sh');
+    expect(req['cwd']).toBe('/workspace/other');
+    expect(req['timeoutMs']).toBe(5000);
+    const shownEnv = req['env'] as Record<string, string>;
+    expect(shownEnv['MODE']).toBe('fast');
+    expect(shownEnv['TOKEN']).not.toContain('abc123secretvalue');
+    const shownStdin = req['stdin'] as { bytes: number; sha256: string; beginning: string };
+    expect(shownStdin.bytes).toBe(Buffer.byteLength(stdin));
+    expect(shownStdin.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(shownStdin.beginning).toMatch(/^echo hidden-script/);
+    expect(shownStdin.beginning.length).toBeLessThan(500);
+    expect(shownStdin.beginning).not.toContain('\u001b');
+    // the approval covers exactly that call: another cwd is a new request
+    await abox.approve(HUMAN, x.approvalId);
+    const other = await abox.exec(
+      S,
+      sb.sandbox.id,
+      {
+        argv: ['./test.sh'],
+        cwd: '/workspace',
+        env: { MODE: 'fast', TOKEN: 'token=abc123secretvalue' },
+        stdin,
+        timeoutMs: 5000,
+      },
+      { waitForApprovalMs: 0 },
+    );
+    expect(other.status).toBe('pending_approval');
+  });
+
+  it('an agent can have only a bounded number of undecided approvals', async () => {
+    const S = { contextId: 'strict-agent' };
+    const sb = await createApproved(abox, S, { template: 'fake-box', workspace: EMPTY_WS });
+    for (let i = 0; i < 10; i++) {
+      const r = await abox.exec(
+        S,
+        sb.sandbox.id,
+        { argv: ['echo', String(i)] },
+        { waitForApprovalMs: 0 },
+      );
+      expect(r.status).toBe('pending_approval');
+    }
+    // the same request again is no new entry and still works
+    expect(
+      (await abox.exec(S, sb.sandbox.id, { argv: ['echo', '3'] }, { waitForApprovalMs: 0 })).status,
+    ).toBe('pending_approval');
+    const e = await rejects(
+      abox.exec(S, sb.sandbox.id, { argv: ['echo', 'eleven'] }, { waitForApprovalMs: 0 }),
+    );
+    expect(e.code).toBe('policy_denied');
+    expect(e.message).toMatch(/10 requests of this agent are still waiting/);
+    // another agent is not affected
+    const r = await abox.createSandbox(A, { template: 'fake-box', workspace: EMPTY_WS });
+    expect(r.status).not.toBe('denied');
+  });
+
   it('enforces the sandbox quota of the profile', async () => {
     const T = { contextId: 'tiny-agent' };
     const req = { template: 'fake-box', workspace: EMPTY_WS, overrides: { ttl: '20m' } };

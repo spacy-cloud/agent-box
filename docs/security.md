@@ -503,6 +503,12 @@ A right that is not granted is denied outright, regardless of mode.
 `open` does not mean "everything": mounts outside the workspace, open networking and secrets stay
 bound to profile rights.
 
+An approval for a command covers the whole call, not only the command line: the request shows the
+working directory, the environment (values masked), stdin (size, SHA-256 and the beginning) and the
+timeout, and the approval is bound to exactly these. One agent can have at most
+`limits.maxPendingApprovals` (default 10) undecided requests at a time; further requests are refused
+until some are decided, so a flood cannot hide the request that matters.
+
 ### Profiles
 
 A profile (in `policy.yaml`) groups the limits and rights for an agent context: allowed
