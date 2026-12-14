@@ -775,6 +775,22 @@ describe('a git repository directory under another name', () => {
       ]),
     );
     expect(res.flagged.map((f) => f.path)).not.toContain('fixtures/old');
+    // a worktree's administrative folder: HEAD and commondir here, config, objects, refs there
+    await write(join(dir, 'x/b/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, 'x/b/commondir'), '../common\n');
+    await write(join(dir, 'x/b/config.worktree'), '[core]\n\tfsmonitor = touch /tmp/never\n');
+    await write(join(dir, 'x/common/config'), '[extensions]\n\tworktreeConfig = true\n');
+    await mkdir(join(dir, 'x/common/objects'), { recursive: true });
+    await mkdir(join(dir, 'x/common/refs'), { recursive: true });
+    const res2 = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp2'),
+    });
+    expect(res2.flagged.map((f) => f.path)).toEqual(expect.arrayContaining(['x/b', 'x/common']));
+    expect(res2.flagged.map((f) => f.path)).not.toContain('fixtures/old');
     expect(res.warnings.join('\n')).toMatch(/tools\/bare holds a git repository directory/);
   });
 });
