@@ -126,15 +126,19 @@ Mount checks happen in the core, not in the backend.
   configuration (system, global, the repository's and the worktree's, with includes): the
   `core.hooksPath` directory (husky and similar tools keep it in the project), paths that a
   command in the config names (`core.fsmonitor`, pagers, editors, `diff.external`, filter, diff and
-  merge drivers, difftools, credential helpers, aliases, `core.gitProxy`, `gpg.program`; every word
-  of the command that contains a `/` counts) and config files that an `include` or `includeIf`
-  names, whether they exist and whether the condition holds or not. abox mounts the **top-level
+  merge drivers, difftools, credential helpers, `hook.<name>.command`, `sendemail` commands,
+  `core.gitProxy`, `gpg.program`, shell aliases with `!` and `-c key=value` in other aliases; every
+  word of the command that contains a `/` counts, also after a `=` as in `-oProxyCommand=./p`),
+  `init.templateDir`, and config files that an `include` or `includeIf` names, whether they exist
+  and whether the condition holds or not (a config file whose include git cannot read is still
+  read without it). abox mounts the **top-level
   entry** that contains such a place read-only (all of `.husky` for `.husky/_`, all of `tools` for
   `tools/fsm.sh`), because a directory above a read-only mount can be renamed away and recreated;
   `create` says which entries are read-only and why. Two cases cannot be protected and `create`
   warns about them: a place whose top-level entry does not exist yet (the sandbox could create
   it), and a top-level entry that is a symbolic link (a link cannot be mounted read-only, so the
-  sandbox could point it elsewhere; what it points to inside the project is protected). Commands
+  sandbox could point it elsewhere; what it points to inside the project is protected). A link
+  deeper on the way is kept as it is by mounting its top-level entry read-only. Commands
   that reach a project file without a `/` in their words (`make hooks`) are not recognised, and
   the `.git` of a submodule checkout is read-only but the folder above it is not. A `.git` that
   appears below the project folder and belongs to no submodule is reported by the export with a
