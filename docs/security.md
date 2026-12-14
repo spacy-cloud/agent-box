@@ -193,7 +193,16 @@ Three modes: `none` (default), `allowlist` and `open`.
 
 `allowlist` is implemented with a proxy sidecar, because container engines cannot filter by domain:
 
-1. The sandbox is attached to an **internal network** with no gateway and no route outward.
+1. The sandbox is attached to an **internal network** with no gateway and no route outward. The
+   network's bridge has no address of the host either (`com.docker.network.bridge.inhibit_ipv4`):
+   an internal Docker network otherwise keeps a gateway address on the host, and host services
+   listening on all addresses would be reachable through it, past the proxy. abox checks this after
+   creating the network and refuses `allowlist` when the bridge still has a host address on a
+   rootful engine (rootful Podman ignores the option; on rootless engines the bridge lives in the
+   engine's own network namespace). Docker versions that forward DNS from internal networks
+   (CVE-2024-29018, before 26.0.0, 25.0.5 and 23.0.11) are refused for `allowlist` as well.
+   An `allowlist` sandbox created before this check keeps its old network; `start` refuses it
+   while that network has a host address, with a hint to export and recreate it.
 2. A **proxy sidecar** is attached to that network and to an external one. It only forwards
    allowed destinations.
 3. `HTTP_PROXY`/`HTTPS_PROXY` are set in the sandbox. Because no other route exists, a program
@@ -750,7 +759,8 @@ Docker backend through the real manager and checks, among others:
 - A sandbox cannot read `~/.ssh`, also not through a symlink in the workspace or one the sandbox
   planted itself; the engine socket is not reachable; `.git` is read-only in `mount` mode.
 - Network `none`: no DNS, no connections. `allowlist`: only allowed domains, others are denied and
-  audited; direct IP access, private ranges, the Docker host and other sandboxes are unreachable.
+  audited; direct IP access, private ranges, the Docker host (also a host service listening on all
+  addresses) and other sandboxes are unreachable.
 - Fork bombs and memory hogs are stopped by limits; the TTL is enforced. The manager's registry is
   the authority for the deadline: every `abox` command, `abox mcp serve` (stdio and HTTP) and the
   GUI (every 15 s in the background) stop a sandbox whose deadline passed and retry a stop that

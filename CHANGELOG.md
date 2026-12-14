@@ -530,6 +530,10 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 ### Security
 
+- Docker `allowlist`: the internal network of a sandbox is created without an address on the host (a bridge
+  without IPv4 address); an engine that keeps a host gateway there anyway (rootful Podman) refuses `allowlist`, as
+  do Docker versions with the internal DNS leak (CVE-2024-29018). An allowlist sandbox created before keeps its old
+  network: `start` refuses it with a hint to export it and create a new one ([security](docs/security.md)).
 - Dependencies: Electron 44.12.2 (GHSA-jr5w-w6x2-84p9, distrust of the compromised eMudhra intermediate
   certificates); node-gyp 13.2 (`tar` 8), also for `@electron/rebuild`, and app-builder-lib's `tar` lifted from 7
   to 8.1 by pnpm overrides (GHSA-p96f-8xj2-g85p and further `tar` advisories; used when the build unpacks a
