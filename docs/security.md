@@ -244,7 +244,8 @@ Three modes: `none` (default), `allowlist` and `open`.
    engine's own network namespace). Docker versions that forward DNS from internal networks
    (CVE-2024-29018, before 26.0.0, 25.0.5 and 23.0.11) are refused for `allowlist` as well.
    An `allowlist` sandbox created before this check keeps its old network; `start` refuses it
-   while that network has a host address, with a hint to export and recreate it.
+   while that network has a host address, with a hint to export and recreate it, and
+   `abox status` warns about one that is still running.
 2. A **proxy sidecar** is attached to that network and to an external one. It only forwards
    allowed destinations, and it only serves clients from the subnet of its sandbox's internal
    network: a connection from the external side (the host, another proxy) is closed before a

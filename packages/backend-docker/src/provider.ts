@@ -471,6 +471,12 @@ export class DockerProvider implements SandboxProvider {
       details.push(`internal networks: ${internalNets}`);
       if (internalNets !== 'work' && this.proxyAssets)
         warnings.push(`Internal networks ${internalNets}`);
+      const oldNets = await this.runningSandboxesWithHostAddress().catch(() => []);
+      if (oldNets.length > 0) {
+        warnings.push(
+          `${oldNets.length === 1 ? 'A running allowlist sandbox' : `${oldNets.length} running allowlist sandboxes`} created by an older version of abox (${oldNets.join(', ')}) still ${oldNets.length === 1 ? 'has' : 'have'} an address on the host in ${oldNets.length === 1 ? 'its' : 'their'} internal network: services of the host listening on all addresses are reachable from ${oldNets.length === 1 ? 'it' : 'them'}, past the proxy. Export what you need, then remove ${oldNets.length === 1 ? 'it' : 'them'} and create new ones (a stopped one cannot be started again).`,
+        );
+      }
       details.push(
         this.instanceId !== undefined
           ? `instance: ${this.instanceId}`
@@ -487,6 +493,25 @@ export class DockerProvider implements SandboxProvider {
       const err = mapEngineError(e, this.socketPath);
       return { ok: false, details: [...details, err.message], warnings };
     }
+  }
+
+  /** Running allowlist sandboxes of this installation whose internal network has a host address. */
+  private async runningSandboxesWithHostAddress(): Promise<string[]> {
+    const items = await this.docker.listContainers({
+      filters: {
+        label: [`${LABEL.managed}=1`, `${LABEL.role}=sandbox`, `${LABEL.networkMode}=allowlist`],
+        status: ['running'],
+      },
+    });
+    const out: string[] = [];
+    for (const i of items) {
+      const id = i.Labels?.[LABEL.id];
+      if (!id || !this.ownsSandbox(i.Labels)) continue;
+      const { host, short } = parseSandboxId(id);
+      if (host !== this.host.host || !isValidShort(short)) continue;
+      if (await this.internalNetworkProblemOf(short).catch(() => undefined)) out.push(id);
+    }
+    return out;
   }
 
   /** Sandbox containers of the engine that belong to another or no instance (or another backend kind's instance). */
