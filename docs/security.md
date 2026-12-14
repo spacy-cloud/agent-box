@@ -806,9 +806,11 @@ Docker backend through the real manager and checks, among others:
   injected secret values) and internal network are removed at once, not at `abox gc`.
 - The archive coming out of a sandbox is hostile input: the extractor refuses absolute names and `..`,
   never writes through a link, and checks every symlink again against the finished tree, so a chain of
-  links such as `d/sub -> ..`, `s -> d/sub`, `t -> s/..` cannot lead out of the destination;
-  hardlinks are stored once and limited in total size (1 GiB); for the export, a file name with a
-  backslash is left out and flagged instead of failing the export (`abox cp` refuses such a tree).
+  links such as `d/sub -> ..`, `s -> d/sub`, `t -> s/..` cannot lead out of the destination; when
+  `abox cp` refuses an archive, every link it had already made is removed again; copying a single
+  file that is a symlink is refused (Docker and VM alike); hardlinks are stored once and limited in
+  total size (1 GiB); for the export, a file name with a backslash is left out and flagged instead
+  of failing the export (`abox cp` refuses such a tree).
 - Agent context A can neither see nor influence sandboxes of context B.
 - `policy.yaml` cannot be changed through the agent path, and the attempt is audited.
 - Path canonicalization: `..`, symlinks, case, Unicode tricks.
