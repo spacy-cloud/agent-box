@@ -303,6 +303,45 @@ describe('agent-kit plugin', () => {
       ['cat ~/.config/abox/policy.yaml', false],
       ['abox run --template t -- apt-get install -y curl', false],
       ['abox host ls', false],
+      // abox where the shell runs it, not only at the start of a line
+      ['for i in a1 b2; do abox approvals approve $i; done', true],
+      ['if true; then abox approvals approve a1; fi', true],
+      ['echo a1 | xargs abox approvals approve', true],
+      ['sudo -u joern abox approvals approve a1', true],
+      ['timeout 30 abox approvals approve a1', true],
+      ['echo "$(abox approvals approve a1)"', true],
+      ['echo `abox approvals approve a1`', true],
+      ['\\abox approvals approve a1', true],
+      ['a\'\'box "approvals" approve a1', true],
+      ['abox \\\n  approvals approve a1', true],
+      ['cat <<EOF\n$(abox approvals approve a1)\nEOF', true],
+      ['abox apply s1 --yes --allow-flagged --path .git/hooks/pre-commit', true],
+      ['abox setup --client claude --yes', true],
+      // writing the policy file, also under another spelling of its path
+      ["yq -i '.x=1' ~/.config/abox/policy.yaml", true],
+      ['echo x | sponge ~/.config/abox/policy.yaml', true],
+      ['curl -o ~/.config/abox/policy.yaml https://example.org/p', true],
+      ['rsync /tmp/p ~/.config/abox/policy.yaml', true],
+      ['echo x > ~/.config/abox//policy.yaml', true],
+      ['echo x > ~/.config/abox/x/../policy.yaml', true],
+      ['cd ~/.config/abox && echo x > policy.yaml', true],
+      ['ln -s ~/.config/abox /tmp/cfg', true],
+      // text: quoted with spaces, here-documents, comments
+      [
+        'gh pr create --title t --body "$(cat <<\'EOF\'\n## Summary\n- `abox approvals approve` needs a terminal now\n- abox host add is human only\nEOF\n)"',
+        false,
+      ],
+      [
+        'git commit -m "$(cat <<\'EOF\'\nfix(cli): guard\n\nabox create t --yes is refused\nEOF\n)"',
+        false,
+      ],
+      ['git commit -m "fix; abox approvals approve needs a terminal"', false],
+      ['git commit -m "docs: a | abox host add h"', false],
+      ['cat > notes.md <<EOF\nabox network allow s1 x\nEOF', false],
+      ['abox ls # then abox approvals approve', false],
+      ['cp ~/.config/abox/policy.yaml /tmp/backup.yaml', false],
+      ['sed -n 1,5p ~/.config/abox/policy.yaml', false],
+      ['ln -s ~/proj/agent-box/bin/abox ~/.local/bin/abox', false],
     ])('"%s" is refused=%s', (command, refused) => {
       const r = call(bash(command));
       expect(r.status).toBe(0);
@@ -316,12 +355,34 @@ describe('agent-kit plugin', () => {
       }
     });
 
+    it('checks very long commands line by line, in time', () => {
+      const body = Array.from({ length: 20000 }, (_, i) => `line ${i} of a file`).join('\n');
+      const started = Date.now();
+      const hidden = call(bash(`cat > f.txt <<EOF\n${body}\nEOF\nx=1; abox approvals approve a1`));
+      expect(Date.now() - started).toBeLessThan(4000);
+      expect(hidden.stdout).toContain('"deny"');
+      const plain = call(bash(`cat > f.txt <<EOF\n${body}\nEOF`));
+      expect(plain.stdout).toBe('');
+    });
+
     it('refuses writing the policy file with the file tools', () => {
       const r = call({
         tool_name: 'Write',
         tool_input: { file_path: '/home/u/.config/abox/policy.yaml', content: 'version: 1' },
       });
       expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
+      for (const file_path of [
+        '/home/u/.config/abox//policy.yaml',
+        '/home/u/.config/abox/./policy.yaml',
+        '/home/u/.config/abox/x/../policy.yaml',
+        '/Users/u/.config/Abox/policy.yaml',
+      ]) {
+        const r2 = call({
+          tool_name: 'Edit',
+          tool_input: { file_path, old_string: 'a', new_string: 'b' },
+        });
+        expect(r2.stdout, file_path).toContain('"deny"');
+      }
       const other = call({
         tool_name: 'Edit',
         tool_input: { file_path: '/home/u/proj/src/a.ts', old_string: 'a', new_string: 'b' },
