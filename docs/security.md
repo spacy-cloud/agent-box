@@ -750,6 +750,9 @@ see [hosts and SSH](hosts-ssh.md) for setup and the list of what has been verifi
 - **The host key is read along the real route.** Behind a `ProxyJump` or `ProxyCommand` the key is
   scanned through the same route (not directly), so the fingerprint you confirm is that of the
   machine abox logs in to.
+- **What a remote engine answers is read only up to a limit.** JSON answers (lists, inspect) up to
+  32 MiB and error texts up to 64 KiB; a larger answer is an error instead of filling the memory of
+  the abox process. Streams (logs, archives, exec) are passed on and limited where they are read.
 - **A tunnel does not outlive abox.** A supervisor stops the forwarded socket within about a second
   after the abox process was killed; the next run cleans up leftovers (never those of another live
   abox process).
