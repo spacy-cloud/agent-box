@@ -142,7 +142,8 @@ Mount checks happen in the core, not in the backend.
   that reach a project file without a `/` in their words (`make hooks`) are not recognised, and
   the `.git` of a submodule checkout is read-only but the folder above it is not. A `.git` that
   appears below the project folder and belongs to no submodule is reported by the export with a
-  warning: git on your host would treat that folder as a repository of its own.
+  warning: git on your host would treat that folder as a repository of its own. So is a new
+  folder that holds a git repository under another name (`HEAD`, `config`, `objects/`, `refs/`).
 - **A mounted folder without git.** Without a `.git` there is nothing to protect, and a sandbox
   can create one; git on your host (also a shell prompt or an editor that runs `git status`) would
   then run what its config says. `create` warns about it, and the export flags a `.git` that was

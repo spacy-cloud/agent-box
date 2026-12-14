@@ -416,6 +416,36 @@ async function doExport(
   for (const s of skipped) {
     if (s.reason.startsWith('symlink named')) flagged.push({ path: s.path, reason: s.reason });
   }
+  // A git repository under another name (HEAD, config, objects/, refs/, as in a bare repository):
+  // git run in that folder, or with it as its directory, reads its config and runs what it says.
+  for (const [p, e] of sandboxEntries) {
+    if (p !== 'HEAD' && !p.endsWith('/HEAD')) continue;
+    const d = p === 'HEAD' ? '' : p.slice(0, -'/HEAD'.length);
+    const at = (name: string): string => (d === '' ? name : `${d}/${name}`);
+    const config = sandboxEntries.get(at('config'));
+    if (!config) continue;
+    const isDir = async (name: string): Promise<boolean> => {
+      const prefix = `${at(name)}/`;
+      for (const k of sandboxEntries.keys()) if (k.startsWith(prefix)) return true;
+      try {
+        return (await lstat(join(treeRoot, at(name)))).isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    if (!(await isDir('objects')) || !(await isDir('refs'))) continue;
+    const same = (q: string, x: SnapshotEntry): boolean => baseEntries.get(q)?.oid === x.oid;
+    if (same(p, e) && same(at('config'), config)) continue;
+    const where = d === '' ? 'the top of your project folder' : d;
+    flagged.push({
+      path: d === '' ? 'HEAD' : d,
+      reason:
+        'a git repository directory (HEAD, config, objects, refs) without the name .git: git run in or with it reads its config and runs what it says',
+    });
+    warnings.push(
+      `${where} holds a git repository directory (HEAD, config, objects, refs). If the sandbox created it, delete it before you run git there or point git at it.`,
+    );
+  }
 
   // 5. compute changes -----------------------------------------------------------
   const selected = (p: string): boolean =>
