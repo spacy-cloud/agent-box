@@ -104,6 +104,10 @@ export function AskpassDialog(props: { req: AskpassEvent; onDone(): void }) {
         {req.mode === 'refused' ? <Banner tone="warn">{t('askpass.refused')}</Banner> : null}
         <h3 className="h-small">{t('askpass.prompt')}</h3>
         <ScrollText text={req.prompt} label={t('askpass.prompt')} empty="—" />
+        {/* during a keyboard-interactive login the server chooses the prompt text and can word it
+            like ssh's own question for a key; abox cannot tell them apart, so every secret prompt
+            says so (matching words would miss another wording) */}
+        {req.mode === 'secret' ? <Banner tone="warn">{t('askpass.keySecret')}</Banner> : null}
         {req.mode === 'secret' ? (
           <>
             <div className="field">
