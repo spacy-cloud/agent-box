@@ -62,6 +62,13 @@ describe('abox mcp serve', () => {
     });
     expect(home.stderr).toContain(`using the configuration in ${t.env['HOME']}/.config/abox`);
     expect(home.stderr).toMatch(/set by [A-Z_, ]*\bHOME\)/);
+    const data = await run(t, ['mcp', 'serve'], {
+      env: { ABOX_HOME: '', XDG_CONFIG_HOME: '', XDG_DATA_HOME: `${t.env['HOME']}/elsewhere-data` },
+    });
+    expect(data.stderr).toContain(
+      `the state (approvals, agent tokens, audit log) in ${t.env['HOME']}/elsewhere-data/abox`,
+    );
+    expect(data.stderr).toMatch(/set by XDG_DATA_HOME/);
   });
 
   it('defaults to the "default" agent context', async () => {

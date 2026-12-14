@@ -42,8 +42,17 @@ export function registerMcp(program: Command, cli: Cli): void {
       // then decide what the agent may do.
       const moved = configOverride(cli.env);
       if (moved) {
+        const parts: string[] = [];
+        if (moved.configDir !== moved.defaultConfigDir) {
+          parts.push(`the configuration in ${moved.configDir}, not ${moved.defaultConfigDir}`);
+        }
+        if (moved.dataDir !== moved.defaultDataDir) {
+          parts.push(
+            `the state (approvals, agent tokens, audit log) in ${moved.dataDir}, not ${moved.defaultDataDir}`,
+          );
+        }
         cli.err(
-          `abox: using the configuration in ${moved.configDir} (set by ${moved.vars.join(', ')}), not ${moved.defaultConfigDir}. Its policy.yaml decides what this agent may do.\n`,
+          `abox: using ${parts.join(' and ')} (set by ${moved.vars.join(', ')}). Its policy.yaml and approvals decide what this agent may do.\n`,
         );
       }
       if (o.http !== undefined) {

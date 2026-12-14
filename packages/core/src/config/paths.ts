@@ -38,8 +38,11 @@ function homeOf(env: NodeJS.ProcessEnv): string {
   return env['HOME'] && isAbsolute(env['HOME']) ? env['HOME'] : homedir();
 }
 
-/** Environment variables that move the abox configuration away from the default. */
-const CONFIG_OVERRIDES = ['ABOX_HOME', 'XDG_CONFIG_HOME'] as const;
+/**
+ * Environment variables that move the abox configuration or its state (approvals, agent tokens,
+ * audit log in state.db) away from the default.
+ */
+const CONFIG_OVERRIDES = ['ABOX_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'] as const;
 
 /** The home directory of the user account (from the user database, not from `$HOME`). */
 function accountHome(): string {
@@ -51,23 +54,38 @@ function accountHome(): string {
 }
 
 /**
- * When `env` puts the configuration (policy, tokens, hosts) somewhere else than it would be
- * without `ABOX_HOME` / `XDG_CONFIG_HOME` and with the account's own `HOME`: the directory used,
- * the default one and the variables responsible. `undefined` when they are the same.
+ * When `env` puts the configuration (policy, tokens, hosts) or the state (state.db: approvals,
+ * agent tokens, audit log) somewhere else than it would be without `ABOX_HOME`,
+ * `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and with the account's own `HOME`: the directories used,
+ * the default ones and the variables responsible. `undefined` when they are the same.
  * Pure apart from reading the account's home directory (pass `home` to avoid that).
  */
 export function configOverride(
   env: NodeJS.ProcessEnv = process.env,
   home: string = accountHome(),
-): { configDir: string; defaultConfigDir: string; vars: string[] } | undefined {
+):
+  | {
+      configDir: string;
+      defaultConfigDir: string;
+      dataDir: string;
+      defaultDataDir: string;
+      vars: string[];
+    }
+  | undefined {
   const plain: NodeJS.ProcessEnv = { ...env, HOME: home };
   for (const v of CONFIG_OVERRIDES) delete plain[v];
-  const configDir = resolvePaths(env).configDir;
-  const defaultConfigDir = resolvePaths(plain).configDir;
-  if (configDir === defaultConfigDir) return undefined;
+  const used = resolvePaths(env);
+  const def = resolvePaths(plain);
+  if (used.configDir === def.configDir && used.dataDir === def.dataDir) return undefined;
   const vars: string[] = CONFIG_OVERRIDES.filter((v) => (env[v] ?? '').trim() !== '');
   if (env['HOME'] !== undefined && env['HOME'] !== home) vars.push('HOME');
-  return { configDir, defaultConfigDir, vars };
+  return {
+    configDir: used.configDir,
+    defaultConfigDir: def.configDir,
+    dataDir: used.dataDir,
+    defaultDataDir: def.dataDir,
+    vars,
+  };
 }
 
 /**
