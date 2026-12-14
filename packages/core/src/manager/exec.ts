@@ -6,6 +6,7 @@ import { AboxError } from '../errors.js';
 import { hashJson } from '../state/canonical.js';
 import type { SandboxRecord } from '../state/sandbox-registry.js';
 import type { Approval } from '../state/approval-queue.js';
+import { PENDING_RENEW_MS } from '../state/snapshots.js';
 import { canonicalizePath, checkHostPath, evaluateExec } from '../policy/index.js';
 import type { AgentContext } from '../policy/index.js';
 import { createSecretMasker } from '../secrets/mask.js';
@@ -903,10 +904,23 @@ export async function snapshotSandbox(
     }
   }
   let snapshotId: string;
+  // a snapshot of a large sandbox can take long: keep the reserved place while it runs
+  const renew =
+    reserved === undefined
+      ? undefined
+      : setInterval(() => {
+          try {
+            I.state.snapshots.touch(id, reserved);
+          } catch {
+            /* the next round tries again */
+          }
+        }, PENDING_RENEW_MS);
+  renew?.unref();
   try {
     snapshotId = await provider.snapshot(id, name);
     I.state.snapshots.add({ sandboxId: id, snapshotId, name });
   } finally {
+    if (renew) clearInterval(renew);
     if (reserved !== undefined) I.state.snapshots.delete(id, reserved);
   }
   I.audit(ctx.owner, 'sandbox.snapshot', {

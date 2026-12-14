@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AboxError } from '../../errors.js';
 import { parseConfig } from '../../config/config.js';
 import { FakeProvider } from './fake-provider.js';
@@ -605,6 +605,38 @@ describe('snapshot limit for agents', () => {
     fake.snapshot = real;
     await expect(a.snapshot(A, id, 'ok')).resolves.toBeDefined();
     expect((await a.listSnapshots(A, id)).map((s) => s.name)).toEqual(['ok']);
+  });
+
+  it('a snapshot that runs long keeps its place', async () => {
+    const a = await setup({
+      fake: { capabilities: { snapshots: true } },
+      config: parseConfig('limits:\n  maxSnapshotsPerSandbox: 1\n'),
+    });
+    const id = await newBox(a, A);
+    const fake = fakeOf(env);
+    const real = fake.snapshot!.bind(fake);
+    let started!: () => void;
+    const running = new Promise<void>((r) => (started = r));
+    let finish!: () => void;
+    fake.snapshot = (sid, name) => {
+      started();
+      return new Promise<void>((r) => (finish = r)).then(() => real(sid, name));
+    };
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const slow = a.snapshot(A, id, 'slow');
+      await running;
+      for (let i = 0; i < 7; i++) {
+        env.clock.t += 5 * 60 * 1000; // 35 minutes in all
+        vi.advanceTimersByTime(5 * 60 * 1000);
+      }
+      await expect(a.snapshot(A, id, 'other')).rejects.toMatchObject({ code: 'policy_denied' });
+      finish();
+      await expect(slow).resolves.toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await a.listSnapshots(A, id)).map((s) => s.name)).toEqual(['slow']);
   });
 
   it('defaults to 10', () => {
