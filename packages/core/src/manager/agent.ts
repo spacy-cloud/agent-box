@@ -12,7 +12,11 @@ import {
   type AgentKind,
   type AgentSandboxFacts,
   type BypassDecision,
+  type ClaudeAuthCurrent,
   checkClaudeBypass,
+  claudeAuthFingerprint,
+  claudeAuthShape,
+  claudeAuthWarnings,
   claudeArgv,
   claudeSettings,
   claudeState,
@@ -63,6 +67,30 @@ export function agentFacts(I: Internals, rec: SandboxRecord): AgentSandboxFacts 
   };
 }
 
+/**
+ * Warnings about the login the sandbox got at create (wrong kind of token, cut off, changed in the
+ * keyring since). Compares kinds, lengths and salted fingerprints; never returns or keeps a value.
+ */
+async function authWarnings(I: Internals, rec: SandboxRecord): Promise<string[]> {
+  const recorded = (rec.effective as StoredEffective | null)?.claudeAuth;
+  if (!recorded || recorded.length === 0) return [];
+  const current = new Map<string, ClaudeAuthCurrent>();
+  for (const r of recorded) {
+    try {
+      const v = await I.secretStore.get(r.ref);
+      if (v) {
+        current.set(r.ref, {
+          ...claudeAuthShape(v),
+          ...(r.salt ? { fingerprint: claudeAuthFingerprint(v, r.salt) } : {}),
+        });
+      }
+    } catch {
+      /* keyring locked or unavailable: compare with nothing */
+    }
+  }
+  return claudeAuthWarnings(recorded, current);
+}
+
 function decide(facts: AgentSandboxFacts, bypassWanted: boolean): BypassDecision {
   const d = checkClaudeBypass(facts);
   if (!d.bypass || bypassWanted) return d;
@@ -84,7 +112,13 @@ export async function checkAgent(
   I.requireHuman(ctx, 'agent.check', id);
   const kind = agentKind(agent);
   const rec = I.lookup(ctx, id);
-  return { agent: kind, sandboxId: rec.id, ...decide(agentFacts(I, rec), true) };
+  const warnings = await authWarnings(I, rec);
+  return {
+    agent: kind,
+    sandboxId: rec.id,
+    ...decide(agentFacts(I, rec), true),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
 }
 
 async function readJson(
@@ -191,10 +225,12 @@ export async function startAgent(
     });
     throw e;
   }
+  const warnings = await authWarnings(I, rec);
   const details = {
     agent: kind,
     bypass,
     ...(decision.bypass ? {} : { condition: decision.condition, reason: decision.reason }),
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
   let session: TtySession;
   try {
@@ -217,5 +253,6 @@ export async function startAgent(
     agent: kind,
     sandboxId: rec.id,
     ...decision,
+    ...(warnings.length > 0 ? { warnings } : {}),
   });
 }

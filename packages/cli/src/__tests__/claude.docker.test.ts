@@ -16,7 +16,8 @@ import { makeEnv, type TestEnv } from './harness.js';
 const DOCKER = process.env['ABOX_TEST_DOCKER'] === '1';
 const HUMAN: Caller = { contextId: 'human' };
 const HUMAN_YES: Caller = { contextId: 'human', humanConfirmed: true };
-const DUMMY_TOKEN = 'sk-ant-oat01-abox-test-dummy-not-a-token';
+/** Shaped like a token from `claude setup-token` (108 characters), so abox has nothing to warn about. */
+const DUMMY_TOKEN = `sk-ant-oat01-abox-test-dummy-not-a-token-${'x'.repeat(67)}`;
 
 describe.runIf(DOCKER)('Claude Code in a Docker sandbox', () => {
   let t: TestEnv;

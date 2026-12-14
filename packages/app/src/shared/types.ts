@@ -300,7 +300,7 @@ export interface TtyOpened {
   cols: number;
   rows: number;
   /** An agent terminal: whether it runs without permission prompts, and if not, which condition failed. */
-  agentMode?: { bypass: boolean; condition?: string; reason?: string };
+  agentMode?: { bypass: boolean; condition?: string; reason?: string; warnings?: string[] };
 }
 
 // -- templates ----------------------------------------------------------------------------------------------------
