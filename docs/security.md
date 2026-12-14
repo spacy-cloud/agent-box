@@ -250,7 +250,8 @@ Three modes: `none` (default), `allowlist` and `open`.
    network: a connection from the external side (the host, another proxy) is closed before a
    request is read, so nobody else can use the sandbox's allowlist or its injected secrets.
    A sandbox created before this check keeps its proxy without it (a rule change still works);
-   recreate it to get the check.
+   recreate it to get the check. abox tells such a proxy by the keys of its config; a config it
+   cannot read makes a rule change fail without changing anything.
 3. `HTTP_PROXY`/`HTTPS_PROXY` are set in the sandbox. Because no other route exists, a program
    cannot bypass the proxy.
 4. Every request (destination, time, allowed or denied) is recorded.

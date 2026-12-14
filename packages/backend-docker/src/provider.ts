@@ -117,7 +117,8 @@ import {
   defaultProxyAssets,
   ensureProxyImage,
   parseProxyLine,
-  proxyConfigHas,
+  PROXY_CONFIG_READ_MAX,
+  proxyConfigKeys,
   proxyConfigJson,
   type ProxyAssets,
 } from './proxy.js';
@@ -1863,11 +1864,22 @@ export class DockerProvider implements SandboxProvider {
         });
       }
       const pc = this.docker.getContainer(pid);
-      const old = (await getFile(pc, PROXY_CONFIG_PATH, MiB)).data;
+      const read = await getFile(pc, PROXY_CONFIG_PATH, PROXY_CONFIG_READ_MAX);
+      const old = read.data;
       // A proxy of an older abox may lack `clients` or `hostNetworks` in its config, and its runtime
-      // rejects keys it does not know: each is only written for a proxy that already has it.
-      const legacyClients = !proxyConfigHas(old, 'clients');
-      const legacyHosts = !proxyConfigHas(old, 'hostNetworks');
+      // rejects keys it does not know: each is only written for a proxy that already has it. A
+      // config that cannot be read says nothing about its age: change nothing rather than write
+      // one without those checks.
+      const keys = read.truncated ? undefined : proxyConfigKeys(old);
+      if (!keys) {
+        throw new AboxError(
+          'backend_error',
+          `The configuration of the egress proxy of ${id} cannot be read; the network rules were not changed`,
+          { hint: 'Remove and recreate the sandbox with the new rules.' },
+        );
+      }
+      const legacyClients = !keys.has('clients');
+      const legacyHosts = !keys.has('hostNetworks');
       const next = Buffer.from(
         proxyConfigJson(network, {
           clients: legacyClients ? null : await this.proxyClients(internalNetName(short)),

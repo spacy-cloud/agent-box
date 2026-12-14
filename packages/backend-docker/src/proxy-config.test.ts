@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NetworkSpec } from '@abox/core';
-import { proxyConfigHas, proxyConfigJson } from './proxy.js';
+import { proxyConfigJson, proxyConfigKeys } from './proxy.js';
 
 const net: NetworkSpec = {
   mode: 'allowlist',
@@ -51,27 +51,20 @@ describe('proxyConfigJson', () => {
   });
 });
 
-describe('proxyConfigHas', () => {
-  it('tells a config with the key from one without it (and from garbage)', () => {
+describe('proxyConfigKeys', () => {
+  const has = (c: Buffer | string, k: string): boolean | undefined => proxyConfigKeys(c)?.has(k);
+  it('tells a config with the key from one without it, and garbage from both', () => {
     expect(
-      proxyConfigHas(
-        Buffer.from(proxyConfigJson(net, { clients: ['172.30.0.0/16'] })),
-        'hostNetworks',
-      ),
+      has(Buffer.from(proxyConfigJson(net, { clients: ['172.30.0.0/16'] })), 'hostNetworks'),
     ).toBe(true);
     expect(
-      proxyConfigHas(
-        proxyConfigJson(net, { clients: ['172.30.0.0/16'], hostNetworks: null }),
-        'hostNetworks',
-      ),
+      has(proxyConfigJson(net, { clients: ['172.30.0.0/16'], hostNetworks: null }), 'hostNetworks'),
     ).toBe(false);
-    expect(proxyConfigHas('not json', 'hostNetworks')).toBe(false);
-    expect(
-      proxyConfigHas(Buffer.from(proxyConfigJson(net, { clients: ['10.0.0.0/8'] })), 'clients'),
-    ).toBe(true);
-    expect(proxyConfigHas(Buffer.from(proxyConfigJson(net, { clients: null })), 'clients')).toBe(
-      false,
+    expect(has(Buffer.from(proxyConfigJson(net, { clients: ['10.0.0.0/8'] })), 'clients')).toBe(
+      true,
     );
-    expect(proxyConfigHas('not json', 'clients')).toBe(false);
+    expect(has(Buffer.from(proxyConfigJson(net, { clients: null })), 'clients')).toBe(false);
+    for (const garbage of ['not json', '{"clients": [', '[]', 'null', '"x"'])
+      expect(proxyConfigKeys(garbage), garbage).toBeUndefined();
   });
 });
