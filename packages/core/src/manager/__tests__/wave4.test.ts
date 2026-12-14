@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AboxError } from '../../errors.js';
+import { parseConfig } from '../../config/config.js';
 import { FakeProvider } from './fake-provider.js';
 import type { NetworkEvent } from '../../types.js';
 import type { Abox } from '../abox.js';
@@ -551,6 +552,63 @@ describe('listSnapshots', () => {
     expect((await a.listSnapshots(HUMAN, id)).length).toBe(2);
     await a.removeSandbox(A, id);
     await expect(a.listSnapshots(A, id)).rejects.toMatchObject({ code: 'not_found' });
+  });
+});
+
+describe('snapshot limit for agents', () => {
+  it('an agent keeps at most limits.maxSnapshotsPerSandbox names; reusing a name and humans are not limited', async () => {
+    const a = await setup({
+      fake: { capabilities: { snapshots: true } },
+      config: parseConfig('limits:\n  maxSnapshotsPerSandbox: 2\n'),
+    });
+    const id = await newBox(a, A);
+    await a.snapshot(A, id, 'one');
+    await a.snapshot(A, id, 'two');
+    await expect(a.snapshot(A, id, 'three')).rejects.toMatchObject({
+      code: 'policy_denied',
+      message: expect.stringContaining('at most 2'),
+    });
+    // Replacing an existing name does not add a new one.
+    await expect(a.snapshot(A, id, 'two')).resolves.toMatchObject({
+      snapshotId: expect.any(String),
+    });
+    await expect(a.snapshot(HUMAN, id, 'three')).resolves.toBeDefined();
+    const denied = (await actionsOf(a, 'sandbox.snapshot')).filter((r) => r.decision === 'deny');
+    expect(denied).toEqual([expect.objectContaining({ name: 'three', reason: 'snapshot limit' })]);
+  });
+
+  it('parallel calls cannot pass the limit together', async () => {
+    const a = await setup({
+      fake: { capabilities: { snapshots: true } },
+      config: parseConfig('limits:\n  maxSnapshotsPerSandbox: 2\n'),
+    });
+    const id = await newBox(a, A);
+    const results = await Promise.allSettled(
+      ['p1', 'p2', 'p3', 'p4', 'p5'].map((n) => a.snapshot(A, id, n)),
+    );
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
+    const names = (await a.listSnapshots(A, id)).map((s) => s.name);
+    expect(new Set(names).size).toBe(2);
+    expect(names.some((n) => n.startsWith('pending'))).toBe(false);
+  });
+
+  it('a failed snapshot does not use up a place', async () => {
+    const a = await setup({
+      fake: { capabilities: { snapshots: true } },
+      config: parseConfig('limits:\n  maxSnapshotsPerSandbox: 1\n'),
+    });
+    const id = await newBox(a, A);
+    const fake = fakeOf(env);
+    const real = fake.snapshot!.bind(fake);
+    fake.snapshot = () => Promise.reject(new AboxError('backend_error', 'disk full'));
+    await expect(a.snapshot(A, id, 'first')).rejects.toMatchObject({ code: 'backend_error' });
+    fake.snapshot = real;
+    await expect(a.snapshot(A, id, 'ok')).resolves.toBeDefined();
+    expect((await a.listSnapshots(A, id)).map((s) => s.name)).toEqual(['ok']);
+  });
+
+  it('defaults to 10', () => {
+    expect(parseConfig('').limits.maxSnapshotsPerSandbox).toBe(10);
   });
 });
 

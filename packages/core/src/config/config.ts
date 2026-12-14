@@ -55,6 +55,8 @@ export const configSchema = z.strictObject({
         .int()
         .positive()
         .default(15 * MINUTE),
+      /** Snapshots an agent may keep of one sandbox; a human can always take more. */
+      maxSnapshotsPerSandbox: z.number().int().min(1).max(1000).default(10),
       /** Undecided approvals one agent may have at a time; more requests are refused until some are decided. */
       maxPendingApprovals: z.number().int().positive().max(1000).default(10),
     })
