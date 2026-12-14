@@ -50,8 +50,11 @@ request.
 
 `abox approvals approve <id>` prints the same summary as `abox approvals show` (the exact request,
 why approval is needed, the risks and, for a project template that is not trusted yet, its review)
-and then asks `Approve <id>? [y/N]` on a terminal. Without a terminal, or with `--json`, it does
-nothing and exits with code 3 unless you pass `--yes`. `abox approvals deny` stays a single step.
+and then asks `Approve <id>? [y/N]` on a terminal. Approvals are decided by a person: without a
+terminal (a script, an agent's shell tool) `approve` and `deny` decide nothing and exit with code 3,
+also with `--json`; decide in the abox app instead. `--yes` is not accepted. With `--json` on a
+terminal the question goes to stderr and the result is JSON. `abox approvals deny` stays a single
+step.
 
 For a template with its own Dockerfile the review also lists the build context (the directory of
 the Dockerfile) with file sizes and shows the Dockerfile; against a trusted version the diff covers
@@ -171,7 +174,7 @@ killed by the timeout gives 5. A reader that goes away (`abox ls | head -1`) is 
 | `~/.local/share/abox/logs/`                  | per-sandbox command output (mode 0600, rotated, three days by default)                                                                             |
 | `~/.local/share/abox/sandboxes/`, `exports/` | workspace staging per sandbox; exports made by agents                                                                                              |
 | `~/.cache/abox/`                             | disposable caches (for example VM base images)                                                                                                     |
-| `$XDG_RUNTIME_DIR/abox/`                     | sockets and pid files (fallback `/tmp/abox-<uid>`)                                                                                                 |
+| `$XDG_RUNTIME_DIR/abox/`                     | sockets and pid files (fallback `/tmp/abox-<uid>`; must be a real directory owned by you, else abox stops)                                         |
 
 Directories are created with mode 0700. `ABOX_HOME=<dir>` moves everything to
 `<dir>/{config,data,cache,run}`; this is how the test suites and this documentation isolate
@@ -198,6 +201,7 @@ limits:
   approvalWaitMs: 30000 # how long an agent call waits for your decision
   approvalTtlMs: 900000 # how long a request / an approval stays valid (15 min)
   maxSnapshotsPerSandbox: 10 # snapshot names an agent may keep of one sandbox (humans: no limit)
+  maxPendingApprovals: 10 # undecided requests one agent may have open at a time
 logs:
   retentionDays: 3
 caches:
@@ -840,22 +844,21 @@ Show everything about one approval before you decide
 
 `abox approvals approve [options] <id>`
 
-Approve a request (one-time, bound to the exact request); shows it first and asks
+Approve a request (one-time, bound to the exact request); shows it first and asks. Needs a terminal
 
 | Argument | Meaning     |
 | -------- | ----------- |
 | `id`     | approval id |
 
-| Option          | Meaning                                                              |
-| --------------- | -------------------------------------------------------------------- |
-| `--note <text>` | note stored with the decision                                        |
-| `-y, --yes`     | approve without asking (required without a terminal and with --json) |
+| Option          | Meaning                       |
+| --------------- | ----------------------------- |
+| `--note <text>` | note stored with the decision |
 
 #### `abox approvals deny`
 
 `abox approvals deny [options] <id>`
 
-Deny a request
+Deny a request. Needs a terminal
 
 | Argument | Meaning     |
 | -------- | ----------- |

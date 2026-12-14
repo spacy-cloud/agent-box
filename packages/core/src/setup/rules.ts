@@ -23,7 +23,7 @@ Procedure:
 Rules:
 
 - On \`policy_denied\` do not work around the limit. Use \`access_request\` with a clear reason or tell the human.
-- On \`pending_approval\` tell the human to run \`abox approvals approve <approval_id>\` (or use the GUI), then retry with the same \`request_id\`.
+- On \`pending_approval\` tell the human to decide in their terminal (\`abox approvals approve <approval_id>\`) or in the abox app; never run it yourself, then retry with the same \`request_id\`.
 - Never put secrets into a sandbox.
 - Humans can inspect with \`abox ls\`, \`abox shell <id>\`, \`abox export <id> --format diff\`, and clean up with \`abox rm <id>\`.
 `;
@@ -37,6 +37,6 @@ Run unknown or untrusted code only in an abox sandbox, never directly on this ma
 - Create the sandbox with an isolated workspace (\`worktree\`, \`clone\` or \`copy\`), not a host mount.
 - Return changes as a diff (\`sandbox_export\`, format \`diff\`) for human review. Do not apply them to the host yourself. Point out \`flagged\` files.
 - Always delete the sandbox when done (\`sandbox_delete\`).
-- If a sandbox action is denied by policy, do not work around it. Ask for access with \`access_request\` and a clear reason, or tell the human. If it is pending approval, tell the human to run \`abox approvals approve <approval_id>\` and retry with the same \`request_id\`.
+- If a sandbox action is denied by policy, do not work around it. Ask for access with \`access_request\` and a clear reason, or tell the human. If it is pending approval, tell the human to decide in their terminal (\`abox approvals approve <approval_id>\`) or in the abox app, never run it yourself, and retry with the same \`request_id\`.
 - Never put secrets (tokens, keys, \`.env\` contents) into a sandbox.
 `;

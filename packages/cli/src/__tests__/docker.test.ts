@@ -546,7 +546,10 @@ contexts:
     if (first.status !== 'pending_approval') return;
     const ls = await runBin(t, ['approvals', 'ls', '--json']);
     expect(ls.json.data.approvals.map((a: { id: string }) => a.id)).toContain(first.approvalId);
-    const approve = await runBin(t, ['approvals', 'approve', first.approvalId, '--yes', '--json']);
+    const approve = await run(t, ['approvals', 'approve', first.approvalId, '--json'], {
+      tty: true,
+      stdin: 'y\n',
+    });
     expect(approve.code, approve.stderr).toBe(0);
     const second = await agent();
     expect(second.status).toBe('created');
@@ -616,7 +619,10 @@ contexts:
     expect(first.status).toBe('pending_approval');
     if (first.status !== 'pending_approval') return;
     expect(first.kind).toBe('template_trust');
-    const approve = await runBin(t, ['approvals', 'approve', first.approvalId, '--yes', '--json']);
+    const approve = await run(t, ['approvals', 'approve', first.approvalId, '--json'], {
+      tty: true,
+      stdin: 'y\n',
+    });
     expect(approve.code, approve.stderr).toBe(0);
     const ok = await agent('df-1');
     expect(ok.status).toBe('created');
@@ -647,7 +653,10 @@ contexts:
     expect(review.stdout).toContain('Build context');
 
     // with a new approval of the new content it works again
-    const approve2 = await runBin(t, ['approvals', 'approve', evil.approvalId, '--yes', '--json']);
+    const approve2 = await run(t, ['approvals', 'approve', evil.approvalId, '--json'], {
+      tty: true,
+      stdin: 'y\n',
+    });
     expect(approve2.code, approve2.stderr).toBe(0);
     const again = await agent('df-2');
     expect(again.status).toBe('created');

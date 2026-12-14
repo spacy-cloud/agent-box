@@ -6,5 +6,5 @@ Run unknown or untrusted code only in an abox sandbox, never directly on this ma
 - Create the sandbox with an isolated workspace (`worktree`, `clone` or `copy`), not a host mount.
 - Return changes as a diff (`sandbox_export`, format `diff`) for human review. Do not apply them to the host yourself. Point out `flagged` files.
 - Always delete the sandbox when done (`sandbox_delete`).
-- If a sandbox action is denied by policy, do not work around it. Ask for access with `access_request` and a clear reason, or tell the human. If it is pending approval, tell the human to run `abox approvals approve <approval_id>` and retry with the same `request_id`.
+- If a sandbox action is denied by policy, do not work around it. Ask for access with `access_request` and a clear reason, or tell the human. If it is pending approval, tell the human to decide in their terminal (`abox approvals approve <approval_id>`) or in the abox app, never run it yourself, and retry with the same `request_id`.
 - Never put secrets (tokens, keys, `.env` contents) into a sandbox.

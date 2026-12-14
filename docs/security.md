@@ -27,6 +27,17 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 | MCP client       | Only as privileged as its agent context                           | A second process calls the local HTTP server        |
 | User             | Trusted, but makes mistakes                                       | Grants an overly broad approval in a hurry          |
 
+**Approvals bind agents that reach abox only through its MCP server.** abox cannot tell a person
+from another process of the same user: every `abox` command counts as you. An agent that also has
+a shell on the host as your user (a Bash tool, a terminal) is not contained by abox at all; it can
+change files, run programs and edit abox's own configuration directly. abox makes the obvious
+paths harder - `abox approvals approve` and `deny` need a terminal, the Claude Code plugin refuses
+admin commands in the agent's Bash tool (see [the guard hook](../packages/agent-kit/README.md)) -
+but that is a hurdle, not a boundary. Never put `abox` commands on an agent's allowlist of shell
+commands (for example `Bash(abox:*)`), and give an agent that should be bound by abox no other
+shell on the host. A real separation needs abox's policy and state under another user or behind a
+service, which abox does not offer yet.
+
 **Not in the model:** targeted attacks on the kernel or container runtime by skilled attackers
 (container escape). Only stronger isolation levels help against those, not the management
 software. See [Isolation levels](#isolation-levels).
@@ -127,7 +138,11 @@ Mount checks happen in the core, not in the backend.
   files (not what the sandbox changed them to) and reports `stats.ignored`.
 - **Dangerous files are flagged on export.** Files that are executed later on the host (git hooks,
   `.envrc`, `package.json` scripts, CI files) are a back channel. The export diff flags changes
-  to them specially.
+  to them specially. So is the configuration of coding agents that run on the host: `.claude/`
+  (hooks), `.mcp.json` and the folders of other agents (MCP servers start commands), and instruction
+  files such as `CLAUDE.md` and `AGENTS.md` (they steer the next agent session on the host). A
+  symlink in place of such a directory (`.claude -> tools/cfg`) is flagged as well, as is any new
+  symlink with a dot name at the top of a folder.
 - **Symlinks are data in an export, never links on your machine.** Export never follows a symlink
   of the workspace. The tree is compared with the baseline link by link: a link the project
   already had (also an absolute one, e.g. `data -> /srv/datasets`) is unchanged and not a change;
@@ -193,9 +208,22 @@ Three modes: `none` (default), `allowlist` and `open`.
 
 `allowlist` is implemented with a proxy sidecar, because container engines cannot filter by domain:
 
-1. The sandbox is attached to an **internal network** with no gateway and no route outward.
+1. The sandbox is attached to an **internal network** with no gateway and no route outward. The
+   network's bridge has no address of the host either (`com.docker.network.bridge.inhibit_ipv4`):
+   an internal Docker network otherwise keeps a gateway address on the host, and host services
+   listening on all addresses would be reachable through it, past the proxy. abox checks this after
+   creating the network and refuses `allowlist` when the bridge still has a host address on a
+   rootful engine (rootful Podman ignores the option; on rootless engines the bridge lives in the
+   engine's own network namespace). Docker versions that forward DNS from internal networks
+   (CVE-2024-29018, before 26.0.0, 25.0.5 and 23.0.11) are refused for `allowlist` as well.
+   An `allowlist` sandbox created before this check keeps its old network; `start` refuses it
+   while that network has a host address, with a hint to export and recreate it.
 2. A **proxy sidecar** is attached to that network and to an external one. It only forwards
-   allowed destinations.
+   allowed destinations, and it only serves clients from the subnet of its sandbox's internal
+   network: a connection from the external side (the host, another proxy) is closed before a
+   request is read, so nobody else can use the sandbox's allowlist or its injected secrets.
+   A sandbox created before this check keeps its proxy without it (a rule change still works);
+   recreate it to get the check.
 3. `HTTP_PROXY`/`HTTPS_PROXY` are set in the sandbox. Because no other route exists, a program
    cannot bypass the proxy.
 4. Every request (destination, time, allowed or denied) is recorded.
@@ -291,7 +319,9 @@ to that port of the sandbox, with no authentication from abox. That is:
   then to `127.0.0.1`, which turns the loopback port into a same-origin target for that page. On the
   container backends the forwarder defends against that: a connection that starts like an HTTP
   request is only passed on when its `Host` header names the loopback (`127.0.0.1`, `localhost`,
-  `*.localhost`, `[::1]`); anything else gets `403`. Traffic that does not look like HTTP (TLS,
+  `*.localhost`, `[::1]`); anything else gets `403`. Only the first request of a connection is
+  checked: a browser never reuses a connection for another host name, so later requests on it carry
+  the same `Host`, while a local program that sends others is not what the check is for. Traffic that does not look like HTTP (TLS,
   other protocols) is passed on unchanged, and the **VM backend has no such check** (QEMU forwards
   raw TCP): there a dev server that checks `Host` itself (Vite's `server.allowedHosts`) is the
   protection. Plain cross-site requests (a page that `fetch`es your loopback port, a form that
@@ -350,7 +380,9 @@ there already listens on the host), and UDP.
   store; all other hosts are tunnelled without inspection. This is the most important protection
   against exfiltration through prompt injection.
 - **`inject: env` and `inject: file`** place the value inside the sandbox, so the agent and any code
-  in it can read it. They require approval and show a warning.
+  in it can read it. They require approval and show a warning. An `inject: file` path inside the
+  workspace or a mount is refused: the file would otherwise end up in exports, in the host
+  project's git objects (`--format branch`) or in a host directory.
 - Output from sandboxes passes through a filter that masks known secret values. This is **best
   effort and no guarantee**.
 - **Snapshots contain `inject: env` and `inject: file` secrets**, because they are copies of the
@@ -503,6 +535,15 @@ A right that is not granted is denied outright, regardless of mode.
 `open` does not mean "everything": mounts outside the workspace, open networking and secrets stay
 bound to profile rights.
 
+An approval for a command covers the whole call, not only the command line: the request shows the
+working directory, the environment, stdin (size, SHA-256 and the beginning) and the timeout, and
+the approval is bound to exactly these. Only secrets abox knows are masked there: a value that merely
+looks like one (`token=…`) is shown, because hiding it would hide what runs. A value longer than 2000
+characters is shown by size, SHA-256 and its beginning. Where the command line in the request was
+shortened or had parts redacted by shape, `commandAsRun` shows it in full. One agent can have at most
+`limits.maxPendingApprovals` (default 10) undecided requests at a time; further requests are refused
+until some are decided, so a flood cannot hide the request that matters.
+
 ### Profiles
 
 A profile (in `policy.yaml`) groups the limits and rights for an agent context: allowed
@@ -619,7 +660,12 @@ the Dockerfile and every file in its directory (the build context the engine rec
 Dockerfile can `COPY`), and for a template that `extends` another project template the parent's
 content. The same digest is part of the create request and of the image cache key, so rewriting
 the Dockerfile after an approval needs a new approval. The review shows the Dockerfile and lists
-the context files. A project template may only use a Dockerfile inside its own project.
+the context files. A project template may only use a Dockerfile inside its own project, and a
+`python.project` only inside its own repository.
+
+The build itself is not covered by the template's network rules: `setup` commands and Dockerfile
+`RUN` steps run with unrestricted network access, and the `FROM` images of a project Dockerfile are
+not checked against `images.registries`. The review says so; treat a template like code.
 
 ## Skills
 
@@ -715,6 +761,9 @@ see [hosts and SSH](hosts-ssh.md) for setup and the list of what has been verifi
 - **The host key is read along the real route.** Behind a `ProxyJump` or `ProxyCommand` the key is
   scanned through the same route (not directly), so the fingerprint you confirm is that of the
   machine abox logs in to.
+- **What a remote engine answers is read only up to a limit.** JSON answers (lists, inspect) up to
+  32 MiB and error texts up to 64 KiB; a larger answer is an error instead of filling the memory of
+  the abox process. Streams (logs, archives, exec) are passed on and limited where they are read.
 - **A tunnel does not outlive abox.** A supervisor stops the forwarded socket within about a second
   after the abox process was killed; the next run cleans up leftovers (never those of another live
   abox process).
@@ -750,7 +799,8 @@ Docker backend through the real manager and checks, among others:
 - A sandbox cannot read `~/.ssh`, also not through a symlink in the workspace or one the sandbox
   planted itself; the engine socket is not reachable; `.git` is read-only in `mount` mode.
 - Network `none`: no DNS, no connections. `allowlist`: only allowed domains, others are denied and
-  audited; direct IP access, private ranges, the Docker host and other sandboxes are unreachable.
+  audited; direct IP access, private ranges, the Docker host (also a host service listening on all
+  addresses) and other sandboxes are unreachable.
 - Fork bombs and memory hogs are stopped by limits; the TTL is enforced. The manager's registry is
   the authority for the deadline: every `abox` command, `abox mcp serve` (stdio and HTTP) and the
   GUI (every 15 s in the background) stop a sandbox whose deadline passed and retry a stop that
@@ -777,9 +827,11 @@ Docker backend through the real manager and checks, among others:
   injected secret values) and internal network are removed at once, not at `abox gc`.
 - The archive coming out of a sandbox is hostile input: the extractor refuses absolute names and `..`,
   never writes through a link, and checks every symlink again against the finished tree, so a chain of
-  links such as `d/sub -> ..`, `s -> d/sub`, `t -> s/..` cannot lead out of the destination;
-  hardlinks are stored once and limited in total size (1 GiB); for the export, a file name with a
-  backslash is left out and flagged instead of failing the export (`abox cp` refuses such a tree).
+  links such as `d/sub -> ..`, `s -> d/sub`, `t -> s/..` cannot lead out of the destination; when
+  `abox cp` refuses an archive, every link it had already made is removed again; copying a single
+  file that is a symlink is refused (Docker and VM alike); hardlinks are stored once and limited in
+  total size (1 GiB); for the export, a file name with a backslash is left out and flagged instead
+  of failing the export (`abox cp` refuses such a tree).
 - Agent context A can neither see nor influence sandboxes of context B.
 - `policy.yaml` cannot be changed through the agent path, and the attempt is audited.
 - Path canonicalization: `..`, symlinks, case, Unicode tricks.
@@ -843,6 +895,15 @@ of this documentation; it will be published per release alongside the changelog.
 - Repository-controlled git filter drivers configured in the user's own repository config run for
   `mount` and `worktree` workspaces on the host (hooks, fsmonitor, pagers, editors and diff
   drivers are neutralised).
+- **Output of a sandbox reaches your terminal unchanged.** `abox exec`, `abox shell` and
+  `abox logs` write what the sandbox prints as it is, like `docker exec` does. Terminal escape
+  sequences in it work on your terminal: a different window title, hyperlinks whose text differs
+  from their target (OSC 8), and in terminals that allow it, writing the clipboard (OSC 52). Keep
+  clipboard writes by programs switched off in your terminal, and pipe the output through `cat -v`
+  or into a file when you do not trust it. `abox export --format diff` shows control characters in
+  the changes escaped when it writes to a terminal and says so; a pipe or `--out` gets the exact
+  patch, so look at such a patch with `cat -v` or in an editor. The GUI terminal has no clipboard
+  access and opens no links; MCP results are text for the agent.
 - GUI applications, browsers, audio and GPU access inside sandboxes are out of scope.
 - **Package caches are shared state between sandboxes of one project.** A hostile dependency can
   poison its own project's cache for later sandboxes of the same owner and template, see
@@ -897,6 +958,10 @@ of this documentation; it will be published per release alongside the changelog.
   the final component.
 - Approvals protect against agents, not against yourself: an overly broad `policy.yaml` or a hasty
   "Allow" remains your responsibility.
+- **Approvals do not protect against an agent with a host shell as your user** (see
+  [Threat model](#threat-model)). `abox approvals approve` and `deny` refuse to run without a
+  terminal, but a process that can open a pseudo terminal can answer the question; the guard hook
+  of the Claude Code plugin matches command text and is bypassed by hiding the words.
 - **Skills are not a boundary.** Nothing enforces what a skill says, and a trusted skill can still
   give bad advice; the sandbox limits are what protects the host. Skills are delivered on the VM
   backend by the same code path as other spec files, but no VM run with skills was made.
@@ -934,7 +999,10 @@ of this documentation; it will be published per release alongside the changelog.
   pass locally); CI runs them without the Docker-guarded ones; they are not part of the default
   `pnpm test`. An AppImage builds and starts
   (`pnpm --filter @abox/app dist` and `smoke`), but it is neither signed nor published, and it has
-  not been tried on other distributions.
+  not been tried on other distributions. The packaged binary ignores `NODE_OPTIONS` and loads its code
+  only from its asar archive (Electron fuses, `electron-builder.yml`); `ELECTRON_RUN_AS_NODE` (the ssh
+  passphrase helper needs it) and `--inspect` (the smoke test needs it) stay available to processes
+  of the same user.
 
 ### Platform and project
 

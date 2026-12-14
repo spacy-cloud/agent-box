@@ -14,7 +14,10 @@ function fakeEngine(runtimes: string[]): Docker {
       CgroupVersion: '2',
     }),
     version: async () => ({ Version: '27.0.0', ApiVersion: '1.47' }),
-    createNetwork: async () => ({ remove: async () => undefined }),
+    createNetwork: async () => ({
+      inspect: async () => ({ IPAM: { Config: [{ Subnet: '172.30.0.0/16' }] } }),
+      remove: async () => undefined,
+    }),
     listContainers: async () => [],
   } as unknown as Docker;
 }

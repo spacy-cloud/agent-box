@@ -1,5 +1,5 @@
 import { isUtf8 } from 'node:buffer';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AboxError } from '../errors.js';
@@ -74,6 +74,67 @@ export function requireRunning(I: Internals, rec: SandboxRecord): void {
 }
 
 /** Policy + approval for running a command in a sandbox (exec and background processes). */
+/** Longest part of stdin shown in an approval request. */
+const STDIN_PREVIEW = 400;
+
+/** Longest env value or command shown in full in an approval; a longer one gets size and hash. */
+const SHOWN_TEXT = 2000;
+
+/**
+ * A value as a human sees it in an approval: only secrets abox knows are masked (no guessing from
+ * shapes like `token=…`, which would hide what runs), and a long value is summarised by size, hash
+ * and a beginning instead of being cut silently.
+ */
+function shownText(
+  v: string,
+  mask: (s: string) => string,
+): string | { bytes: number; sha256: string; beginning: string } {
+  const m = mask(v);
+  if (m.length <= SHOWN_TEXT) return m;
+  const buf = Buffer.from(v, 'utf8');
+  return {
+    bytes: buf.length,
+    sha256: createHash('sha256').update(buf).digest('hex'),
+    beginning: `${m.slice(0, SHOWN_TEXT)}…`,
+  };
+}
+
+/**
+ * The parts of an exec request besides the command, as a human sees them in the approval: the
+ * approval is bound to all of them (`execHash`), so none may be hidden. Values pass the secret
+ * masker; stdin is summarised by size, hash and a printable beginning. When the command line in
+ * the approval was shortened or had parts redacted by shape, `commandAsRun` shows it in full.
+ */
+export function execShown(
+  p: { cwd?: string; env?: Record<string, string>; stdin?: string; timeoutMs?: number },
+  mask: (s: string) => string,
+  command?: { text: string; display: string },
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (command !== undefined && mask(command.text) !== command.display) {
+    out['commandAsRun'] = shownText(command.text, mask);
+  }
+  if (p.cwd !== undefined) out['cwd'] = mask(p.cwd);
+  if (p.env !== undefined && Object.keys(p.env).length > 0) {
+    out['env'] = Object.fromEntries(Object.entries(p.env).map(([k, v]) => [k, shownText(v, mask)]));
+  }
+  if (p.stdin !== undefined) {
+    const buf = Buffer.from(p.stdin, 'utf8');
+    const head = mask(p.stdin.slice(0, STDIN_PREVIEW)).replace(
+      // eslint-disable-next-line no-control-regex
+      /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,
+      '?',
+    );
+    out['stdin'] = {
+      bytes: buf.length,
+      sha256: createHash('sha256').update(buf).digest('hex'),
+      beginning: p.stdin.length > STDIN_PREVIEW ? `${head}…` : head,
+    };
+  }
+  if (p.timeoutMs !== undefined) out['timeoutMs'] = p.timeoutMs;
+  return out;
+}
+
 async function authorizeCommand(
   I: Internals,
   ctx: AgentContext,
@@ -83,12 +144,14 @@ async function authorizeCommand(
   extra: Record<string, unknown>,
   o: ExecCallOptions,
   action: string,
+  shown: Record<string, unknown> = {},
 ): Promise<Gated> {
   const ev = evaluateExec(
     ctx,
     { id: rec.id, owner: rec.owner, isolation: rec.isolation },
     {
       command: display,
+      shown,
       ...(ctx.kind === 'human' && caller.humanConfirmed === true ? { humanConfirmed: true } : {}),
     },
   );
@@ -189,6 +252,7 @@ export async function execCommand(
     { execHash },
     o,
     'sandbox.exec',
+    execShown(params, masker, { text: commandDisplay(params), display }),
   );
   if (!auth.ok) return auth.result;
   // a human may have taken the terminal while the approval was pending
@@ -424,6 +488,7 @@ export async function startProcess(
     { execHash, background: true },
     o,
     'sandbox.process_start',
+    execShown(params, masker, { text: commandDisplay(params), display }),
   );
   if (!auth.ok) return auth.result;
   requireNotTakenOver(I, ctx, rec, 'sandbox.process_start');

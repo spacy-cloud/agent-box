@@ -15,8 +15,10 @@ import {
 } from '../template/index.js';
 import type { TemplateIssue } from '../template/index.js';
 import { renderTemplateSnapshot, templateRisks, unifiedDiff } from '../template/index.js';
+import { isolationAtLeast } from '../types.js';
 import type {
   BackendKind,
+  IsolationLevel,
   ProviderCapabilities,
   ResolvedTemplate,
   TemplateSourceKind,
@@ -39,8 +41,25 @@ import type {
 } from './types.js';
 import { errMessage } from './util.js';
 
-export function templateAllowed(ctx: AgentContext, name: string): boolean {
-  return ctx.profile.templates.includes('*') || ctx.profile.templates.includes(name);
+/**
+ * May the profile use this template? With the template's `isolation`, also whether the profile's
+ * `isolation.min` can be met at all: a template without isolation (`none`, the process and venv
+ * backends) cannot become stronger, so for an agent whose profile needs more it is not allowed.
+ * Stronger levels depend on the host and are decided at create time.
+ */
+export function templateAllowed(
+  ctx: AgentContext,
+  name: string,
+  isolation?: IsolationLevel,
+): boolean {
+  if (!ctx.profile.templates.includes('*') && !ctx.profile.templates.includes(name)) return false;
+  if (
+    ctx.kind !== 'human' &&
+    isolation === 'none' &&
+    !isolationAtLeast('none', ctx.profile.isolation.min)
+  )
+    return false;
+  return true;
 }
 
 export function isTrusted(
@@ -271,7 +290,7 @@ export async function listTemplates(
       source: s.source,
       ...(s.shadows.length > 0 ? { shadows: s.shadows } : {}),
       trusted,
-      allowed: templateAllowed(ctx, s.name),
+      allowed: templateAllowed(ctx, s.name, s.isolation),
       backendAvailable: I.providerFactories[s.backend] !== undefined,
       ready: readiness.ready,
       ...(readiness.reason ? { notReadyReason: readiness.reason } : {}),
@@ -329,7 +348,7 @@ export async function showTemplate(
     template,
     ...(shadows.length > 0 ? { shadows } : {}),
     trusted: isTrusted(I, template),
-    allowed: templateAllowed(ctx, template.name),
+    allowed: templateAllowed(ctx, template.name, template.isolation),
     backendAvailable: I.providerFactories[template.backend] !== undefined,
     ...(capabilities ? { capabilities } : {}),
     effectiveLimits: effectiveLimits(ctx, template),

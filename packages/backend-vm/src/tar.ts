@@ -382,12 +382,32 @@ async function linkLeavesRoot(root: string, dirSegs: string[], target: string): 
 
 /**
  * Extracts `source` below `dest`. With `singleFile: true` the archive must hold one regular
- * file (or symlink) which becomes `dest` itself (parent directory must exist).
+ * file which becomes `dest` itself (parent directory must exist); a symlink is refused.
  */
 export async function extractTar(
   source: AsyncIterable<Buffer>,
   dest: string,
   opts: ExtractOptions & { singleFile?: boolean } = {},
+): Promise<ExtractResult> {
+  const links: Array<{ abs: string; rel: string; target: string }> = [];
+  try {
+    return await extractTarInto(source, dest, opts, links);
+  } catch (e) {
+    // A failed extraction leaves no link behind: one that was fine on its own can lead out of the
+    // destination together with another, and the final check over all links did not run.
+    for (const l of links) {
+      const st = await lstat(l.abs).catch(() => undefined);
+      if (st?.isSymbolicLink()) await rm(l.abs, { force: true }).catch(() => undefined);
+    }
+    throw e;
+  }
+}
+
+async function extractTarInto(
+  source: AsyncIterable<Buffer>,
+  dest: string,
+  opts: ExtractOptions & { singleFile?: boolean },
+  links: Array<{ abs: string; rel: string; target: string }>,
 ): Promise<ExtractResult> {
   const root = resolvePath(dest);
   const reader = new ChunkReader(source);
@@ -398,7 +418,6 @@ export async function extractTar(
   let longName: string | undefined;
   let longLink: string | undefined;
   let singleDone = false;
-  const links: Array<{ abs: string; rel: string; target: string }> = [];
 
   if (!opts.singleFile) await mkdir(root, { recursive: true });
 
@@ -488,15 +507,14 @@ export async function extractTar(
         continue;
       }
       singleDone = true;
-      await rm(root, { force: true, recursive: false }).catch(() => undefined);
       if (h.type === '2') {
-        await symlink(linkname, root);
-        result.symlinks++;
-      } else {
-        result.bytes += size;
-        await writeBody(reader, root, size, h.mode, h.mtime);
-        result.files++;
+        // like the docker backend: a link would point anywhere on this machine once it is here
+        throw new AboxError('unsupported', 'Copying a symlink out of a sandbox is not supported');
       }
+      await rm(root, { force: true, recursive: false }).catch(() => undefined);
+      result.bytes += size;
+      await writeBody(reader, root, size, h.mode, h.mtime);
+      result.files++;
       continue;
     }
 
