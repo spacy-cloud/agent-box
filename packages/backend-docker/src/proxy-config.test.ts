@@ -10,6 +10,29 @@ const net: NetworkSpec = {
   injections: [],
 };
 
+describe('proxyConfigJson: hostNetworks', () => {
+  it('names the host networks, an empty list by default', () => {
+    expect(
+      JSON.parse(
+        proxyConfigJson(net, { clients: ['172.30.0.0/16'], hostNetworks: ['203.0.113.7/32'] }),
+      ),
+    ).toMatchObject({
+      hostNetworks: ['203.0.113.7/32'],
+    });
+    expect(JSON.parse(proxyConfigJson(net, { clients: ['172.30.0.0/16'] }))).toMatchObject({
+      hostNetworks: [],
+    });
+  });
+
+  it('leaves the key out for the proxy of an older abox (its runtime rejects unknown keys)', () => {
+    const cfg = JSON.parse(
+      proxyConfigJson(net, { clients: ['172.30.0.0/16'], hostNetworks: null }),
+    ) as Record<string, unknown>;
+    expect(Object.hasOwn(cfg, 'hostNetworks')).toBe(false);
+    expect(cfg['allow']).toEqual(['example.org']);
+  });
+});
+
 describe('proxyConfigJson', () => {
   it('names the clients the proxy serves', () => {
     expect(JSON.parse(proxyConfigJson(net, { clients: ['172.30.0.0/16'] }))).toMatchObject({
@@ -30,6 +53,19 @@ describe('proxyConfigJson', () => {
 
 describe('proxyConfigHas', () => {
   it('tells a config with the key from one without it (and from garbage)', () => {
+    expect(
+      proxyConfigHas(
+        Buffer.from(proxyConfigJson(net, { clients: ['172.30.0.0/16'] })),
+        'hostNetworks',
+      ),
+    ).toBe(true);
+    expect(
+      proxyConfigHas(
+        proxyConfigJson(net, { clients: ['172.30.0.0/16'], hostNetworks: null }),
+        'hostNetworks',
+      ),
+    ).toBe(false);
+    expect(proxyConfigHas('not json', 'hostNetworks')).toBe(false);
     expect(
       proxyConfigHas(Buffer.from(proxyConfigJson(net, { clients: ['10.0.0.0/8'] })), 'clients'),
     ).toBe(true);

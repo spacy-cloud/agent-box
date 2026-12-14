@@ -20,6 +20,11 @@ export interface ProxyAssets {
   files?: readonly string[];
   /** Image tag computed by `@abox/proxy` (default: computed here from files + Dockerfile). */
   tag?: string;
+  /**
+   * Addresses and on-link prefixes of this machine for the proxy config key `hostNetworks`
+   * (`hostNetworks()` of `@abox/proxy`). Missing: none are passed.
+   */
+  hostNetworks?: () => string[];
 }
 
 export async function loadProxyAssets(): Promise<ProxyAssets | undefined> {
@@ -29,6 +34,7 @@ export async function loadProxyAssets(): Promise<ProxyAssets | undefined> {
       proxyImageDockerfile?: unknown;
       proxyImageFiles?: unknown;
       proxyImageTag?: unknown;
+      hostNetworks?: unknown;
     };
     if (
       typeof mod.proxyRuntimeDir === 'string' &&
@@ -49,11 +55,14 @@ export async function loadProxyAssets(): Promise<ProxyAssets | undefined> {
           // fall back to the locally computed tag
         }
       }
+      const hostNetworks =
+        typeof mod.hostNetworks === 'function' ? (mod.hostNetworks as () => string[]) : undefined;
       return {
         runtimeDir: mod.proxyRuntimeDir,
         dockerfile: mod.proxyImageDockerfile,
         ...(files ? { files } : {}),
         ...(tag ? { tag } : {}),
+        ...(hostNetworks ? { hostNetworks } : {}),
       };
     }
   } catch {
@@ -148,22 +157,25 @@ export async function ensureProxyImage(
  * The JSON the proxy reads from `/etc/abox-proxy/config.json`. Contains secrets: file only.
  * `clients: null` is for a proxy container of an older abox whose runtime does not know the key
  * (it rejects unknown keys); such a proxy serves without the check until the sandbox is recreated.
+ * `hostNetworks: null` likewise: such a proxy does without it until the sandbox is recreated.
  */
 export function proxyConfigJson(
   net: NetworkSpec,
-  opts: { clients: readonly string[] | null },
+  opts: { clients: readonly string[] | null; hostNetworks?: readonly string[] | null },
 ): string {
   const { clients } = opts;
   if (clients !== null && clients.length === 0) {
     // without them the proxy would serve anyone who reaches it, injected secrets included
     throw new AboxError('internal', 'The egress proxy needs the subnet of its sandbox network');
   }
+  const hostNetworks = opts.hostNetworks === undefined ? [] : opts.hostNetworks;
   return JSON.stringify({
     listen: { host: '0.0.0.0', port: PROXY_PORT },
     ...(clients !== null ? { clients } : {}),
     allow: net.allow,
     blockPrivate: net.blockPrivate,
     privateExceptions: net.privateExceptions,
+    ...(hostNetworks !== null ? { hostNetworks } : {}),
     injections: net.injections.map((i) => ({ host: i.host, header: i.header, value: i.value })),
   });
 }

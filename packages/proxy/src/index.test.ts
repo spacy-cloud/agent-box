@@ -1,13 +1,17 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import type { NetworkInterfaceInfo } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_HOST_NETWORKS,
+  hostNetworks,
   parseProxyLogLine,
   proxyImageDockerfile,
   proxyImageFiles,
   proxyImageTag,
   proxyRuntimeDir,
+  validateProxyConfig,
 } from './index.js';
 
 describe('image + runtime exports', () => {
@@ -36,6 +40,58 @@ describe('image + runtime exports', () => {
     h.update(readFileSync(join(proxyRuntimeDir, 'Dockerfile')));
     expect(proxyImageTag()).toBe(`abox/proxy:${h.digest('hex').slice(0, 12)}`);
     expect(proxyImageTag()).toMatch(/^abox\/proxy:[0-9a-f]{12}$/);
+  });
+});
+
+describe('hostNetworks', () => {
+  const info = (
+    address: string,
+    family: 'IPv4' | 'IPv6',
+    cidr: string | null,
+    internal = false,
+  ): NetworkInterfaceInfo =>
+    ({ address, family, cidr, internal, netmask: '', mac: '', scopeid: 0 }) as NetworkInterfaceInfo;
+
+  it('lists public interface addresses and their prefixes, skipping loopback and private', () => {
+    expect(
+      hostNetworks({
+        lo: [info('127.0.0.1', 'IPv4', '127.0.0.1/8', true), info('::1', 'IPv6', '::1/128', true)],
+        eth0: [
+          info('203.0.113.7', 'IPv4', '203.0.113.7/24'),
+          info('2001:db8:1::5', 'IPv6', '2001:db8:1::5/64'),
+          info('fe80::1', 'IPv6', 'fe80::1/64'),
+        ],
+        wlan0: [info('192.168.1.20', 'IPv4', '192.168.1.20/24')],
+        docker0: [info('172.17.0.1', 'IPv4', '172.17.0.1/16')],
+      }),
+    ).toEqual(['203.0.113.7/32', '2001:db8:1::5/128', '203.0.113.7/24', '2001:db8:1::5/64']);
+  });
+
+  it('puts the addresses before the prefixes, so a cap never drops an address for a prefix', () => {
+    const many = Array.from({ length: 900 }, (_, i) =>
+      info(`198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`, 'IPv4', `198.51.${i}.0/24`),
+    );
+    const list = hostNetworks({ eth0: many });
+    expect(list).toHaveLength(1024);
+    expect(list.slice(0, 900).every((c) => c.endsWith('/32'))).toBe(true);
+  });
+
+  it('keeps the address when the prefix is unknown and caps the list', () => {
+    expect(hostNetworks({ eth0: [info('203.0.113.7', 'IPv4', null)] })).toEqual(['203.0.113.7/32']);
+    const many = Array.from({ length: 600 }, (_, i) =>
+      info(`198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`, 'IPv4', null),
+    );
+    expect(
+      hostNetworks({
+        eth0: many,
+        eth1: many.map((m) => ({ ...m, address: m.address.replace('198.51', '203.0') })),
+      }),
+    ).toHaveLength(MAX_HOST_NETWORKS);
+  });
+
+  it('every entry passes the proxy config validation', () => {
+    const r = validateProxyConfig({ allow: [], hostNetworks: hostNetworks() });
+    expect(r.ok).toBe(true);
   });
 });
 

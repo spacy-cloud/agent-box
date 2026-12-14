@@ -1731,10 +1731,25 @@ export class DockerProvider implements SandboxProvider {
     // Config contains secret header values: placed as a file before start, never env/labels.
     await this.writeProxyConfig(
       created.id,
-      Buffer.from(proxyConfigJson(spec.network, { clients: await this.proxyClients(intName) })),
+      Buffer.from(
+        proxyConfigJson(spec.network, {
+          clients: await this.proxyClients(intName),
+          hostNetworks: this.proxyHostNetworks(),
+        }),
+      ),
     );
     await this.startProxy(created.id);
     return { network: intName, proxyId: created.id };
+  }
+
+  /**
+   * Addresses and on-link prefixes of the machine the proxy's traffic leaves through,
+   * blocked by the proxy like private ranges. Only known for a local engine: a remote
+   * engine's interfaces are not visible from here.
+   */
+  private proxyHostNetworks(): string[] {
+    if (this.remote) return [];
+    return this.proxyAssets?.hostNetworks?.() ?? [];
   }
 
   /** The subnets of a sandbox's internal network: the only clients its proxy serves. */
@@ -1825,11 +1840,14 @@ export class DockerProvider implements SandboxProvider {
       }
       const pc = this.docker.getContainer(pid);
       const old = (await getFile(pc, PROXY_CONFIG_PATH, MiB)).data;
-      // A proxy of an older abox has no `clients` in its config, and its runtime rejects the key.
-      const legacy = !proxyConfigHas(old, 'clients');
+      // A proxy of an older abox may lack `clients` or `hostNetworks` in its config, and its runtime
+      // rejects keys it does not know: each is only written for a proxy that already has it.
+      const legacyClients = !proxyConfigHas(old, 'clients');
+      const legacyHosts = !proxyConfigHas(old, 'hostNetworks');
       const next = Buffer.from(
         proxyConfigJson(network, {
-          clients: legacy ? null : await this.proxyClients(internalNetName(short)),
+          clients: legacyClients ? null : await this.proxyClients(internalNetName(short)),
+          hostNetworks: legacyHosts ? null : this.proxyHostNetworks(),
         }),
       );
       await this.writeProxyConfig(pid, next);

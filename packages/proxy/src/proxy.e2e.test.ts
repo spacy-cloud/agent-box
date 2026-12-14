@@ -248,6 +248,21 @@ describe('CONNECT tunnelling', () => {
     expect(tlsServer.seen.length).toBe(before);
   });
 
+  it('refuses public addresses of the host listed in hostNetworks', async () => {
+    // 192.0.2.1 (TEST-NET-1) counts as public for blockPrivate; hostNetworks marks it as the host's.
+    const p = await proxy({
+      allow: [`own.test:${tlsServer.port}`],
+      dnsOverrides: { 'own.test': ['192.0.2.1'] },
+      hostNetworks: ['192.0.2.0/24'],
+    });
+    const r = await connectThroughProxy(p.port, `own.test:${tlsServer.port}`);
+    expect(r.status).toBe(403);
+    r.socket.destroy();
+    expect(String((await p.waitForRequest((e) => e.decision === 'deny')).reason)).toContain(
+      'host network',
+    );
+  });
+
   it('falls back to the next checked address when the first one is unreachable', async () => {
     // 192.0.2.1 (TEST-NET-1) is public as far as the policy is concerned and never answers.
     const p = await proxy({
