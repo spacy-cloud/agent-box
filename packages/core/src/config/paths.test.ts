@@ -1,8 +1,16 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { ensureDirs, resolvePaths } from './paths.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ensureDirs, ensurePrivateDir, resolvePaths } from './paths.js';
 
 const tmp: string[] = [];
 afterEach(() => {
@@ -63,5 +71,55 @@ describe('ensureDirs', () => {
     ]) {
       expect(statSync(d).mode & 0o777).toBe(0o700);
     }
+  });
+});
+
+describe('ensurePrivateDir (runtime directory, also the shared temp fallback)', () => {
+  const base = (): string => {
+    const d = mkdtempSync(join(tmpdir(), 'abox-priv-'));
+    tmp.push(d);
+    return d;
+  };
+
+  it('creates the directory with mode 0700 and tightens an own one', () => {
+    const d = join(base(), 'abox-1000');
+    ensurePrivateDir(d);
+    expect(statSync(d).mode & 0o777).toBe(0o700);
+    const loose = join(base(), 'loose');
+    mkdirSync(loose);
+    chmodSync(loose, 0o777);
+    ensurePrivateDir(loose);
+    expect(statSync(loose).mode & 0o777).toBe(0o700);
+  });
+
+  it('refuses a symlink in its place, also one to an own directory', () => {
+    const b = base();
+    mkdirSync(join(b, 'elsewhere'));
+    symlinkSync(join(b, 'elsewhere'), join(b, 'abox-1000'));
+    expect(() => ensurePrivateDir(join(b, 'abox-1000'))).toThrow(/not a real directory/);
+    writeFileSync(join(b, 'file'), '');
+    expect(() => ensurePrivateDir(join(b, 'file'))).toThrow();
+  });
+
+  it('refuses a directory that belongs to another user (created first by someone else)', () => {
+    const d = join(base(), 'abox-1000');
+    mkdirSync(d);
+    chmodSync(d, 0o777);
+    const real = process.getuid?.() ?? 0;
+    const spy = vi.spyOn(process, 'getuid').mockReturnValue(real + 4242);
+    try {
+      expect(() => ensurePrivateDir(d)).toThrow(/belongs to another user/);
+      // nothing was changed on the foreign directory
+      expect(statSync(d).mode & 0o777).toBe(0o777);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('ensureDirs checks the runtime directory the same way', () => {
+    const b = base();
+    mkdirSync(join(b, 'target'));
+    symlinkSync(join(b, 'target'), join(b, 'run'));
+    expect(() => ensureDirs(resolvePaths({ ABOX_HOME: b }))).toThrow(/not a real directory/);
   });
 });

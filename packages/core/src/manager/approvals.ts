@@ -137,10 +137,26 @@ export async function gate(I: Internals, g: GateInput): Promise<GateOutcome> {
     );
   }
 
-  let approval = q
-    .list({ status: 'pending', requester: owner })
-    .find((a) => a.requestHash === hash);
+  const pending = q.list({ status: 'pending', requester: owner });
+  let approval = pending.find((a) => a.requestHash === hash);
   if (!approval) {
+    // A flood of requests tires the human and hides the one that matters: a bounded queue per agent.
+    const max = I.config.limits.maxPendingApprovals;
+    if (pending.length >= max) {
+      I.audit(owner, g.action, {
+        ...(g.sandboxId ? { sandboxId: g.sandboxId } : {}),
+        decision: 'deny',
+        details: { reason: 'too many undecided approvals', pending: pending.length, max },
+      });
+      throw new AboxError(
+        'policy_denied',
+        `${pending.length} requests of this agent are still waiting for a decision (at most ${max}); no new request is queued`,
+        {
+          hint: 'Wait until the human has decided on the open requests (`abox approvals ls` / GUI), or withdraw the need for them.',
+          details: { pending: pending.length, max },
+        },
+      );
+    }
     approval = q.create({
       requester: owner,
       kind: g.kind,

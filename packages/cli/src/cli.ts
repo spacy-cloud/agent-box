@@ -116,6 +116,10 @@ export class Cli {
   get interactive(): boolean {
     return this.io.stdin.isTTY === true && !this.json;
   }
+  /** Whether stdout is a terminal (escape sequences in what is printed would act on it). */
+  get stdoutIsTerminal(): boolean {
+    return this.io.stdout.isTTY === true;
+  }
   /** Terminal width for tables (undefined when not a TTY). */
   get width(): number | undefined {
     return this.io.stdout.isTTY ? this.io.stdout.columns : undefined;

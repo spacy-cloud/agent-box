@@ -45,6 +45,8 @@ export interface ProxyInjection {
 /** Config as written by the backend; everything but `allow` falls back to defaults. */
 export interface ProxyConfigInput {
   listen?: { host?: string; port?: number };
+  /** CIDRs of the clients the proxy serves; connections from elsewhere are closed. Empty: no check. */
+  clients?: string[];
   allow: string[];
   blockPrivate?: boolean;
   privateExceptions?: string[];
@@ -63,6 +65,7 @@ export interface ProxyConfigInput {
 /** Validated config with defaults applied. */
 export interface ProxyConfig extends ProxyConfigInput {
   listen: { host: string; port: number };
+  clients: string[];
   blockPrivate: boolean;
   privateExceptions: string[];
   injections: ProxyInjection[];
@@ -76,6 +79,7 @@ export function formatIp(ip: ParsedIp): string;
 export function parseCidr(text: string): ParsedCidr | undefined;
 export function blockedReason(address: string, exceptions?: readonly string[]): string | undefined;
 export function isBlockedAddress(address: string, exceptions?: readonly string[]): boolean;
+export function clientAllowed(address: string | undefined, clients: readonly string[]): boolean;
 export function normalizeHost(raw: unknown): HostResult;
 export function parseAuthority(authority: string, defaultPort?: number): AuthorityResult;
 export function parseProxyRequestUrl(target: string): ProxyRequestUrlResult;
