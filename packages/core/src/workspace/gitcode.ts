@@ -1,6 +1,6 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { runGit } from './git.js';
 
 /**
@@ -54,6 +54,10 @@ const COMMAND_KEY_RE = new RegExp(
       'submodule\\..+\\.update',
       '(browser|man)\\..+\\.(cmd|path)',
       'uploadpack\\.packobjectshook',
+      'tar\\..+\\.command',
+      'imap\\.tunnel',
+      'lfs\\.customtransfer\\..+\\.path',
+      'lfs\\.extension\\..+\\.(clean|smudge)',
     ].join('|') +
     ')$',
   's',
@@ -90,6 +94,7 @@ async function listConfig(
   gitDir: string,
   cwd: string,
   env: Record<string, string>,
+  depth = 0,
 ): Promise<Entry[]> {
   // In the repository's context, so that `includeIf "gitdir:..."` and `~/` in includes resolve as
   // they do for the user's own git.
@@ -106,9 +111,26 @@ async function listConfig(
   const r = await run(true);
   if (r.code === 0) return parseList(r.stdout);
   // An included file that git cannot read (broken, which the sandbox could repair later) must not
-  // hide the file's own entries, and with them the include itself: read it without includes.
+  // hide the file's own entries, and with them the include itself: read it without includes, and
+  // every file it includes on its own (whatever the condition of an includeIf: stricter).
   const plain = await run(false);
-  return plain.code === 0 ? parseList(plain.stdout) : [];
+  if (plain.code !== 0) return [];
+  const entries = parseList(plain.stdout);
+  const out = [...entries];
+  if (depth >= 8) return out;
+  const home = env['HOME'] ?? homedir();
+  for (const e of entries) {
+    if (!INCLUDE_KEY_RE.test(e.key) || !e.origin.startsWith('file:')) continue;
+    const value = expandHome(e.value.trim(), home);
+    if (value === '') continue;
+    const file = e.origin.slice('file:'.length);
+    const from = isAbsolute(file) ? dirname(file) : join(cwd, dirname(file));
+    const target = isAbsolute(value) ? value : join(from, value);
+    if (await isFile(target)) {
+      out.push(...(await listConfig(['--file', target], gitDir, cwd, env, depth + 1)));
+    }
+  }
+  return out;
 }
 
 /** Splits a shell command into words (quotes and backslashes as in sh; operators end a word). */
@@ -168,7 +190,8 @@ function commandPaths(value: string): string[] {
 
 /**
  * A git alias: with `!` a shell command; without, git arguments that start no program themselves,
- * except config set with `-c key=value` for a key that runs one (`-c core.fsmonitor=./x status`).
+ * except config set with `-c key=value` for a key that runs one (`-c core.fsmonitor=./x status`)
+ * or names where code comes from (`-c core.hooksPath=hk commit`).
  */
 function aliasPaths(value: string): string[] {
   const v = value.trim();
@@ -180,9 +203,15 @@ function aliasPaths(value: string): string[] {
     const setting = w === '-c' ? words[++i] : w.startsWith('-c') ? w.slice(2) : undefined;
     if (setting === undefined) continue;
     const eq = setting.indexOf('=');
-    if (eq > 0 && COMMAND_KEY_RE.test(setting.slice(0, eq).toLowerCase())) {
-      out.push(...commandPaths(setting.slice(eq + 1)));
-    }
+    if (eq <= 0) continue;
+    const key = setting.slice(0, eq).toLowerCase();
+    const val = setting.slice(eq + 1).trim();
+    if (COMMAND_KEY_RE.test(key)) out.push(...commandPaths(val));
+    else if (
+      (key === 'core.hookspath' || DIR_KEY_RE.test(key) || INCLUDE_KEY_RE.test(key)) &&
+      val !== ''
+    )
+      out.push(val);
   }
   return out;
 }
@@ -198,11 +227,34 @@ async function insideWorkTree(
   workTreeReal: string,
 ): Promise<{ real?: { rel: string; exists: boolean }; lexical?: string[] }> {
   const out: { real?: { rel: string; exists: boolean }; lexical?: string[] } = {};
+  // `abs` is as written (`a/../h` is not collapsed): the system resolves a link `a` before `..`,
+  // as git does, and so does realpath below. Lexically `..` goes back over a real directory only;
+  // after a link the components end at the link, which keeps it in sight.
   for (const root of new Set([workTree, workTreeReal])) {
-    if (abs.startsWith(root + sep)) {
-      out.lexical = relative(root, abs).split(sep);
-      break;
+    if (!abs.startsWith(root + sep)) continue;
+    const stack: string[] = [];
+    let inside = true;
+    for (const c of abs.slice(root.length + 1).split(sep)) {
+      if (c === '' || c === '.') continue;
+      if (c !== '..') {
+        stack.push(c);
+        continue;
+      }
+      if (stack.length === 0) {
+        inside = false;
+        break;
+      }
+      let link = false;
+      try {
+        link = (await lstat(join(root, ...stack))).isSymbolicLink();
+      } catch {
+        // missing: `..` goes back over it as over a directory
+      }
+      if (link) break;
+      stack.pop();
     }
+    if (inside && stack.length > 0) out.lexical = stack;
+    break;
   }
   let real: string | undefined;
   let exists = true;
@@ -283,7 +335,10 @@ export async function gitCodeInWorkTree(
   };
   const add = async (p: string, why: string, base: string): Promise<void> => {
     const expanded = expandHome(p, home);
-    const abs = isAbsolute(expanded) ? normalize(expanded) : join(base, expanded);
+    // not normalized: `..` after a link is resolved by the system, not by text
+    const abs = isAbsolute(expanded)
+      ? expanded
+      : `${base.endsWith(sep) ? base : base + sep}${expanded}`;
     const hit = await insideWorkTree(abs, workTree, workTreeReal);
     const top = hit.lexical?.[0];
     if (hit.lexical !== undefined && top !== undefined && top !== '.git') {

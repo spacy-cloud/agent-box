@@ -127,11 +127,14 @@ Mount checks happen in the core, not in the backend.
   `core.hooksPath` directory (husky and similar tools keep it in the project), paths that a
   command in the config names (`core.fsmonitor`, pagers, editors, `diff.external`, filter, diff and
   merge drivers, difftools, credential helpers, `hook.<name>.command`, `sendemail` commands,
-  `core.gitProxy`, `gpg.program`, shell aliases with `!` and `-c key=value` in other aliases; every
+  `core.gitProxy`, `gpg.program`, `tar.<format>.command`, `imap.tunnel`, git-lfs transfer agents
+  and extensions, shell aliases with `!` and `-c key=value` in other aliases, also for the keys
+  below; every
   word of the command that contains a `/` counts, also after a `=` as in `-oProxyCommand=./p`),
   `init.templateDir`, and config files that an `include` or `includeIf` names, whether they exist
   and whether the condition holds or not (a config file whose include git cannot read is still
-  read without it). abox mounts the **top-level
+  read without it, and the files it includes are read one by one). A `..` after a symbolic link
+  is resolved as git does, through the link. abox mounts the **top-level
   entry** that contains such a place read-only (all of `.husky` for `.husky/_`, all of `tools` for
   `tools/fsm.sh`), because a directory above a read-only mount can be renamed away and recreated;
   `create` says which entries are read-only and why. Two cases cannot be protected and `create`

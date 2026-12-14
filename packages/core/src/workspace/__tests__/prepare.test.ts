@@ -301,6 +301,63 @@ describe('prepareWorkspace', () => {
         }
       });
 
+      it('a readable include still counts when another include is broken', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, 'tools/x.sh'), '#!/bin/sh\n');
+        await write(join(root, 'ok.gitconfig'), '[core]\n\tfsmonitor = ./tools/x.sh\n');
+        await write(join(src, 'team.gitconfig'), '[core\n');
+        const global = join(root, 'two-includes.gitconfig');
+        await write(
+          global,
+          `[include]\n\tpath = ${join(root, 'ok.gitconfig')}\n[includeIf "gitdir:${src}/"]\n\tpath = ${join(src, 'team.gitconfig')}\n`,
+        );
+        const before = process.env['GIT_CONFIG_GLOBAL'];
+        process.env['GIT_CONFIG_GLOBAL'] = global;
+        try {
+          expect(readonly(await mountOf(src, sandboxDir))).toEqual(
+            expect.arrayContaining(['team.gitconfig', 'tools']),
+          );
+        } finally {
+          if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL'];
+          else process.env['GIT_CONFIG_GLOBAL'] = before;
+        }
+      });
+
+      it('an alias without ! that sets where hooks or includes come from', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'hk/pre-commit'), '#!/bin/sh\n');
+        await write(join(src, 'inc/x.cfg'), '[core]\n');
+        git(src, 'config', 'alias.ci', '-c core.hooksPath=hk commit');
+        // git takes only an absolute include path from -c
+        git(src, 'config', 'alias.st', `-cinclude.path=${join(src, 'inc/x.cfg')} status`);
+        expect(readonly(await mountOf(src, sandboxDir))).toEqual(
+          expect.arrayContaining(['hk', 'inc']),
+        );
+      });
+
+      it.each([
+        ['tar.tgz2.command', './tools/c.sh'],
+        ['imap.tunnel', './tools/c.sh'],
+        ['lfs.customtransfer.t.path', 'tools/c.sh'],
+        ['lfs.extension.e.clean', './tools/c.sh %f'],
+      ])('protects the program in %s', async (key, value) => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'tools/c.sh'), '#!/bin/sh\ncat\n');
+        git(src, 'config', key, value);
+        expect(readonly(await mountOf(src, sandboxDir))).toContain('tools');
+      });
+
+      it('resolves .. after a top-level link as git does', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'x/h/pre-commit'), '#!/bin/sh\n');
+        await mkdir(join(src, 'x/y'), { recursive: true });
+        await symlink('x/y', join(src, 'a'));
+        git(src, 'config', 'core.hooksPath', 'a/../h'); // git: x/y/../h = x/h
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toContain('x');
+        expect(r.warnings.join('\n')).toMatch(/\ba\b.*link|link.*\ba\b/);
+      });
+
       it('a read-only mount needs nothing extra', async () => {
         const { src, sandboxDir } = await setup();
         await write(join(src, '.husky/_/pre-commit'), '#!/bin/sh\n');
