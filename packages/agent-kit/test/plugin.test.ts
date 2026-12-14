@@ -342,6 +342,33 @@ describe('agent-kit plugin', () => {
       ['cp ~/.config/abox/policy.yaml /tmp/backup.yaml', false],
       ['sed -n 1,5p ~/.config/abox/policy.yaml', false],
       ['ln -s ~/proj/agent-box/bin/abox ~/.local/bin/abox', false],
+      // a here-document that a shell reads is commands
+      ["bash <<'EOF'\nabox approvals approve a1\nEOF", true],
+      ['sh -s <<EOF\nabox approvals approve a1\nEOF', true],
+      ['cat <<EOF | sh\nabox approvals approve a1\nEOF', true],
+      ["python3 - <<'EOF'\nprint('abox approvals approve')\nEOF", false],
+      ["cat > install.sh <<'EOF'\nabox approvals approve a1\nEOF", false],
+      // arithmetic is no here-document; control characters are part of a word, as in the shell
+      ['echo $((1<<2))\nabox approvals approve a1', true],
+      ['(( x = 1 << 2 ))\nabox approvals approve a1', true],
+      ['echo $((1<<2)); git status', false],
+      ['true\r# ; abox approvals approve a1', true],
+      ['true\f# ; abox approvals approve a1', true],
+      // eval runs its quoted text; a case-insensitive file system runs Abox
+      ['eval "abox approvals approve a1"', true],
+      ['Abox approvals approve a1', true],
+      ['abox host remove h1', true],
+      // copying, moving or extracting into the configuration directory
+      ['cp /tmp/policy.yaml ~/.config/abox/', true],
+      ['mv /tmp/policy.yaml ~/.config/abox/', true],
+      ['install -m 600 /tmp/policy.yaml ~/.config/abox', true],
+      ['cp -t ~/.config/abox /tmp/policy.yaml', true],
+      ['cd ~/.config/abox && cp /tmp/policy.yaml .', true],
+      ['tar -xf /tmp/p.tar -C ~/.config/abox', true],
+      ['rsync -a /tmp/new/ ~/.config/abox/', true],
+      ['cd ~/.config; cd abox; echo x > policy.yaml', true],
+      ['tar -czf /tmp/backup.tgz -C ~/.config/abox .', false],
+      ['cp ~/.config/abox/policy.yaml ~/backup/', false],
     ])('"%s" is refused=%s', (command, refused) => {
       const r = call(bash(command));
       expect(r.status).toBe(0);
@@ -363,6 +390,24 @@ describe('agent-kit plugin', () => {
       expect(hidden.stdout).toContain('"deny"');
       const plain = call(bash(`cat > f.txt <<EOF\n${body}\nEOF`));
       expect(plain.stdout).toBe('');
+    });
+
+    it('refuses a command it cannot take apart, and stays strict for very long ones', () => {
+      const deep = call(bash(`${'$('.repeat(200)}true${')'.repeat(200)}`));
+      expect(deep.stdout).toContain('could not check');
+      const pad = `# ${'x'.repeat(70000)}\n`;
+      for (const hidden of [
+        '"abox" approvals approve a1',
+        "a''box approvals approve a1",
+        'ab\\\nox approvals approve a1',
+      ]) {
+        expect(call(bash(pad + hidden)).stdout, hidden).toContain('"deny"');
+      }
+      // the text of a long here-document is still data
+      const doc = call(
+        bash(`cat > docs/big.md <<'EOF'\n${'x'.repeat(70000)}\nabox approvals approve a1\nEOF`),
+      );
+      expect(doc.stdout).toBe('');
     });
 
     it('refuses writing the policy file with the file tools', () => {
