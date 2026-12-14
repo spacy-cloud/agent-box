@@ -162,11 +162,21 @@ describe('templateRisks', () => {
     );
     const risks = templateRisks(t).join('\n');
     expect(risks).toContain('1 setup command as root');
+    // The allowlist of the template does not cover the build; the approver has to know.
+    expect(risks).toContain("unrestricted network access (the template's network rules only apply");
     expect(risks).toContain('sudo');
     expect(risks).toContain('network mode open');
     expect(risks).toContain('mounts ~/.ssh from the host at /keys (rw)');
     expect(risks).toContain('secret tok injected as a file');
     expect(risks).toContain('secret gh (injected by the proxy for github.com)');
+  });
+
+  it('says that a Dockerfile builds with open network and any FROM registry', async () => {
+    const t = await resolve(BASE.replace('os: ubuntu:24.04', 'dockerfile: ./Dockerfile'));
+    const risks = templateRisks(t).join('\n');
+    expect(risks).toContain('builds from the Dockerfile ./Dockerfile');
+    expect(risks).toContain('RUN with unrestricted network access');
+    expect(risks).toContain('FROM images may come from any registry');
   });
 
   it('flags a template that switches .gitignore off for the copy', async () => {

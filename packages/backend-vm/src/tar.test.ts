@@ -171,7 +171,46 @@ describe('tar writer and extractor', () => {
     expect((await stat(dest)).mode & 0o777).toBe(0o640);
   });
 
+  it('single-file mode refuses a symlink and keeps an existing destination', async () => {
+    const dest = join(root, 'out.txt');
+    await writeFile(dest, 'mine');
+    await expect(
+      extractTar(
+        chunked(Buffer.concat([header('out.txt', '2', 0, '/home/user/.bashrc'), END])),
+        dest,
+        {
+          singleFile: true,
+        },
+      ),
+    ).rejects.toThrow(/symlink/);
+    expect((await lstat(dest)).isSymbolicLink()).toBe(false);
+    expect(await readFile(dest, 'utf8')).toBe('mine');
+  });
+
   describe('hostile archives', () => {
+    it('a refused archive leaves none of its links behind (chains through other links)', async () => {
+      const dest = join(root, 'chain');
+      await expect(
+        extractTar(
+          chunked(
+            Buffer.concat([
+              header('d/', '5'),
+              header('d/sub', '2', 0, '..'),
+              header('s', '2', 0, 'd/sub'),
+              header('t', '2', 0, 's/..'),
+              header('../x', '0', 1),
+              body('x'),
+              END,
+            ]),
+          ),
+          dest,
+        ),
+      ).rejects.toThrow(/unsafe path/);
+      for (const n of ['d/sub', 's', 't']) {
+        expect(await lstat(join(dest, n)).catch(() => undefined), n).toBeUndefined();
+      }
+    });
+
     const extract = (parts: Buffer[], dest = join(root, 'dest')): ReturnType<typeof extractTar> =>
       extractTar(chunked(Buffer.concat(parts)), dest);
 

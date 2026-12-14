@@ -271,7 +271,9 @@ was validated against Orca's own manifest parser and exercised with mocks.
 2. Claude loads `use-sandbox`, calls `template_list`, then `sandbox_create` (`worktree` of the
    project, a fresh `request_id`).
 3. If the profile requires it, abox queues an approval. Claude tells you the id; you run
-   `abox approvals approve <id>` (or use the GUI); Claude repeats the same call.
+   `abox approvals approve <id>` in your terminal (or use the GUI); Claude repeats the same call.
+   Claude cannot approve for you: the command needs a terminal, and the plugin's guard hook refuses
+   it in Claude's Bash tool.
 4. Claude runs the install and the tests with `sandbox_exec`, with network only to the registries
    the template allows.
 5. Claude exports a diff, shows it to you and points out flagged files, then calls

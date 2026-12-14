@@ -326,10 +326,10 @@ starting with `abox.` are reserved. Two labels have a meaning: **`use-for`** is 
 
 ### `python` (backend `python` only)
 
-| Key       | Meaning                                                                                                                                                     |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version` | `3.13` or `3.13.1`; derived from a `python:<version>` base image if omitted                                                                                 |
-| `project` | directory (relative to the template file) with a `pyproject.toml` and optionally a `uv.lock`; its dependencies are installed into a virtualenv in the image |
+| Key       | Meaning                                                                                                                                                                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version` | `3.13` or `3.13.1`; derived from a `python:<version>` base image if omitted                                                                                                                                                                       |
+| `project` | directory (relative to the template file) with a `pyproject.toml` and optionally a `uv.lock`; its dependencies are installed into a virtualenv in the image. A project template (`.sandbox/`) may only name a directory inside its own repository |
 
 See [backends](backends.md#python) for the exact behaviour, including why a `uv.lock` is
 recommended.

@@ -117,12 +117,20 @@ import {
   defaultProxyAssets,
   ensureProxyImage,
   parseProxyLine,
+  proxyConfigHas,
   proxyConfigJson,
   type ProxyAssets,
 } from './proxy.js';
+import { limitEngineResponses } from './response-limit.js';
 import { usageFromEngineStats } from './stats.js';
 import type { EngineStats } from './stats.js';
 import { extractArchiveSafe, packHostPath, tarFromEntries, tarEntries } from './tar.js';
+import {
+  INTERNAL_NETWORK_OPTIONS,
+  type NetworkInspectLike,
+  dockerDnsLeakVersion,
+  internalNetworkProblem,
+} from './internal-net.js';
 
 const MiB = 1024 * 1024;
 const DEFAULT_MAX_OUTPUT = 16 * MiB;
@@ -270,6 +278,8 @@ export class DockerProvider implements SandboxProvider {
     this.instanceId = opts.instanceId;
     this.socketPath = opts.socketPath ?? host.engineSocket ?? defaultSocketPath(this.engine);
     this.docker = opts.docker ?? new Docker({ socketPath: this.socketPath });
+    // A remote engine is another machine: what it answers is read into memory only up to a limit.
+    if (host.kind === 'ssh' && opts.docker === undefined) limitEngineResponses(this.docker);
     this.proxyAssets = opts.proxy === false ? undefined : (opts.proxy ?? defaultProxyAssets);
     if (!isValidHost(host.host))
       throw new AboxError('invalid_input', `Invalid host id: ${host.host}`);
@@ -440,6 +450,11 @@ export class DockerProvider implements SandboxProvider {
           `The ${this.engine} daemon is rootful: access to its socket (e.g. membership of the docker group) is root-equivalent on the host. Prefer a rootless engine.`,
         );
       }
+      if (this.engine === 'docker' && dockerDnsLeakVersion(f.version)) {
+        warnings.push(
+          `Docker ${f.version} forwards DNS from internal networks to outside resolvers (CVE-2024-29018): network mode "allowlist" is refused; update to 26.0.0 or later`,
+        );
+      }
       if (!f.diskQuota) {
         advise(
           `The storage driver (${f.storageDriver}${f.backingFs ? ` on ${f.backingFs}` : ''}) has no disk quota: resources.disk cannot be enforced`,
@@ -449,7 +464,10 @@ export class DockerProvider implements SandboxProvider {
         warnings.push(
           'Egress proxy runtime not available: network mode "allowlist" is unsupported',
         );
-      details.push(`internal networks: ${await this.probeInternalNetwork()}`);
+      const internalNets = await this.probeInternalNetwork();
+      details.push(`internal networks: ${internalNets}`);
+      if (internalNets !== 'work' && this.proxyAssets)
+        warnings.push(`Internal networks ${internalNets}`);
       details.push(
         this.instanceId !== undefined
           ? `instance: ${this.instanceId}`
@@ -484,10 +502,17 @@ export class DockerProvider implements SandboxProvider {
         Name: name,
         Driver: 'bridge',
         Internal: true,
+        Options: { ...INTERNAL_NETWORK_OPTIONS },
         Labels: { [LABEL.managed]: '1', [LABEL.role]: 'probe', ...this.extra },
       });
-      await n.remove();
-      return 'work';
+      let problem: string | undefined;
+      try {
+        const f = await this.engineFacts();
+        problem = internalNetworkProblem(this.engine, f.rootless, await n.inspect());
+      } finally {
+        await n.remove();
+      }
+      return problem ? `work, but allowlist mode is refused: ${problem}` : 'work';
     } catch (e) {
       return `do NOT work (${mapEngineError(e).message}); allowlist mode will fail`;
     }
@@ -1648,14 +1673,24 @@ export class DockerProvider implements SandboxProvider {
       [LABEL.owner]: spec.owner,
       ...this.containerExtra,
     };
+    const facts = await this.engineFacts();
+    if (this.engine === 'docker' && dockerDnsLeakVersion(facts.version)) {
+      throw new AboxError(
+        'unsupported',
+        `Docker ${facts.version} forwards DNS queries from internal networks to outside resolvers (CVE-2024-29018): network mode "allowlist" needs Docker 26.0.0, 25.0.5 or 23.0.11 or later`,
+      );
+    }
     const net = await this.docker.createNetwork({
       Name: intName,
       Driver: 'bridge',
       Internal: true,
       CheckDuplicate: true,
+      Options: { ...INTERNAL_NETWORK_OPTIONS },
       Labels: { ...labels, [LABEL.role]: 'network' },
     });
     cleanup.push(() => net.remove());
+    const problem = internalNetworkProblem(this.engine, facts.rootless, await net.inspect());
+    if (problem) throw new AboxError('unsupported', `Network mode "allowlist" refused: ${problem}`);
 
     const proxyOpts: Record<string, unknown> = {
       name: proxyName(short),
@@ -1679,6 +1714,11 @@ export class DockerProvider implements SandboxProvider {
         Init: true,
         IpcMode: 'private',
         RestartPolicy: { Name: 'no' },
+        // The proxy logs every request: bounded on disk, and below the read limit of an engine
+        // response, so `docker logs` of a busy proxy stays readable.
+        ...(this.engine === 'docker'
+          ? { LogConfig: { Type: 'json-file', Config: { 'max-size': '8m', 'max-file': '3' } } }
+          : {}),
       },
       NetworkingConfig: { EndpointsConfig: { [intName]: { Aliases: [PROXY_ALIAS] } } },
     };
@@ -1689,9 +1729,20 @@ export class DockerProvider implements SandboxProvider {
     await this.docker.getNetwork(EGRESS_NETWORK).connect({ Container: created.id });
 
     // Config contains secret header values: placed as a file before start, never env/labels.
-    await this.writeProxyConfig(created.id, Buffer.from(proxyConfigJson(spec.network)));
+    await this.writeProxyConfig(
+      created.id,
+      Buffer.from(proxyConfigJson(spec.network, { clients: await this.proxyClients(intName) })),
+    );
     await this.startProxy(created.id);
     return { network: intName, proxyId: created.id };
+  }
+
+  /** The subnets of a sandbox's internal network: the only clients its proxy serves. */
+  private async proxyClients(network: string): Promise<string[]> {
+    const info = (await this.docker.getNetwork(network).inspect()) as {
+      IPAM?: { Config?: Array<{ Subnet?: string }> | null };
+    };
+    return (info.IPAM?.Config ?? []).map((c) => c.Subnet ?? '').filter((x) => x !== '');
   }
 
   /** Does the proxy's current config contain header injections (i.e. does it generate a CA)? */
@@ -1774,7 +1825,13 @@ export class DockerProvider implements SandboxProvider {
       }
       const pc = this.docker.getContainer(pid);
       const old = (await getFile(pc, PROXY_CONFIG_PATH, MiB)).data;
-      const next = Buffer.from(proxyConfigJson(network));
+      // A proxy of an older abox has no `clients` in its config, and its runtime rejects the key.
+      const legacy = !proxyConfigHas(old, 'clients');
+      const next = Buffer.from(
+        proxyConfigJson(network, {
+          clients: legacy ? null : await this.proxyClients(internalNetName(short)),
+        }),
+      );
       await this.writeProxyConfig(pid, next);
       if (!(await pc.inspect()).State.Running) return; // `start` brings it up with the new config
       try {
@@ -1804,15 +1861,23 @@ export class DockerProvider implements SandboxProvider {
     const pc = this.docker.getContainer(proxyId);
     const info = await pc.inspect();
     if (info.State.Running) return false;
-    const readyCount = (log: string): number =>
-      log.split('\n').filter((l) => parseProxyLine(l)?.event === 'ready').length;
-    // Logs survive restarts: wait for one more ready line than before this start.
-    const before = readyCount(await this.readLogs(proxyId));
+    // Logs survive restarts: only a ready line of this start counts. Only the log since this start
+    // is read, so a long log (the proxy logs every request) is never read whole.
     await pc.start();
+    const startedMs = Date.parse((await pc.inspect()).State.StartedAt ?? '');
+    const known = Number.isFinite(startedMs);
+    const readyNow = (log: string): boolean =>
+      log.split('\n').some((l) => {
+        const o = parseProxyLine(l);
+        return o?.event === 'ready' && (!known || (typeof o.ts === 'number' && o.ts >= startedMs));
+      });
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      const logs = await this.readLogs(proxyId);
-      if (readyCount(logs) > before) return true;
+      const logs = await this.readLogs(
+        proxyId,
+        known ? { since: Math.floor(startedMs / 1000) } : { tail: 200 },
+      );
+      if (readyNow(logs)) return true;
       const st = (await pc.inspect()).State;
       if (!st.Running) {
         throw new AboxError(
@@ -1925,6 +1990,19 @@ export class DockerProvider implements SandboxProvider {
         });
       }
       const { short } = this.parseId(id);
+      if (labels[LABEL.networkMode] === 'allowlist' && !c.State.Running) {
+        // A sandbox created before the internal network lost its host address keeps the old network.
+        const problem = await this.internalNetworkProblemOf(short);
+        if (problem) {
+          throw new AboxError(
+            'unsupported',
+            `Sandbox ${id} was created by an older version of abox and its internal network still has an address on the host (${problem})`,
+            {
+              hint: 'Export what you need (`abox export`), remove the sandbox and create a new one: a new sandbox gets a network without host address.',
+            },
+          );
+        }
+      }
       if (labels[LABEL.networkMode] === 'allowlist') {
         const pid = await this.proxyContainerId(short);
         if (!pid)
@@ -1945,6 +2023,19 @@ export class DockerProvider implements SandboxProvider {
       }
       if (labels[LABEL.tmpFiles] === '1') await this.restoreTmpFiles(c.Id);
     });
+  }
+
+  /** Why the internal network of an allowlist sandbox is not acceptable, if it is not. */
+  private async internalNetworkProblemOf(short: string): Promise<string | undefined> {
+    let info: unknown;
+    try {
+      info = await this.docker.getNetwork(internalNetName(short)).inspect();
+    } catch (e) {
+      if (statusOf(e) === 404) return undefined; // the proxy check below reports a broken sandbox
+      throw e;
+    }
+    const facts = await this.engineFacts();
+    return internalNetworkProblem(this.engine, facts.rootless, info as NetworkInspectLike);
   }
 
   /**

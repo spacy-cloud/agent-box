@@ -3,7 +3,8 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BIN, makeEnv, runBin, sleep, spawnBin, type TestEnv } from './harness.js';
+import { openAbox } from '@abox/runtime';
+import { BIN, makeEnv, runBin, sleep, spawnBin, writePolicy, type TestEnv } from './harness.js';
 
 /** The built executable (`dist/bin.js`) as a real subprocess: exit codes, stdout flushing, signals. */
 let t: TestEnv;
@@ -125,5 +126,56 @@ describe('dist/bin.js', () => {
     child.kill('SIGINT');
     const code = await exited;
     expect([130, 1, 5]).toContain(code);
+  }, 60_000);
+
+  it('approvals approve/deny decide nothing without a terminal, even with "y" piped in or --yes', async () => {
+    const e = makeEnv();
+    try {
+      e.write('abox/config/hosts.yaml', 'hosts:\n  local:\n    backends: [process]\n');
+      writePolicy(
+        e,
+        `version: 1
+profiles:
+  agent:
+    approval: strict
+    templates: [host-shell]
+    limits: { sandboxes: 2, cpus: 4, memory: 8g, ttl: 4h }
+    workspace: { roots: ['${e.home}'], modes: [copy, empty] }
+    network: { modes: [none, allowlist, open], allow_presets: [], allow: [] }
+    mounts: deny
+    secrets: { allowed: [], inject: [proxy] }
+    isolation: { min: none, network_open: none, mounts: none, secrets_env: none }
+contexts:
+  tester: { profile: agent }
+`,
+      );
+      const rt = await openAbox({ env: e.env, contextId: 'tester' });
+      let approvalId: string;
+      try {
+        const r = await rt.abox.createSandbox(
+          rt.caller,
+          { template: 'host-shell', requestId: 'bin-tty', workspace: { mode: 'empty' } },
+          { waitForApprovalMs: 0 },
+        );
+        if (r.status !== 'pending_approval')
+          throw new Error(`expected a pending approval: ${r.status}`);
+        approvalId = r.approvalId;
+      } finally {
+        await rt.close();
+      }
+      for (const args of [
+        ['approvals', 'approve', approvalId],
+        ['approvals', 'approve', approvalId, '--json'],
+        ['approvals', 'approve', approvalId, '--yes', '--json'],
+        ['approvals', 'deny', approvalId],
+      ]) {
+        const r = await runBin(e, args, { stdin: 'y\n' });
+        expect(r.code, `${args.join(' ')}: ${r.stderr}`).not.toBe(0);
+      }
+      const ls = await runBin(e, ['approvals', 'ls', '--json']);
+      expect(ls.json.data.approvals.map((a: { id: string }) => a.id)).toEqual([approvalId]);
+    } finally {
+      e.cleanup();
+    }
   }, 60_000);
 });
