@@ -117,6 +117,7 @@ import {
   defaultProxyAssets,
   ensureProxyImage,
   parseProxyLine,
+  proxyConfigHas,
   proxyConfigJson,
   type ProxyAssets,
 } from './proxy.js';
@@ -1720,9 +1721,20 @@ export class DockerProvider implements SandboxProvider {
     await this.docker.getNetwork(EGRESS_NETWORK).connect({ Container: created.id });
 
     // Config contains secret header values: placed as a file before start, never env/labels.
-    await this.writeProxyConfig(created.id, Buffer.from(proxyConfigJson(spec.network)));
+    await this.writeProxyConfig(
+      created.id,
+      Buffer.from(proxyConfigJson(spec.network, { clients: await this.proxyClients(intName) })),
+    );
     await this.startProxy(created.id);
     return { network: intName, proxyId: created.id };
+  }
+
+  /** The subnets of a sandbox's internal network: the only clients its proxy serves. */
+  private async proxyClients(network: string): Promise<string[]> {
+    const info = (await this.docker.getNetwork(network).inspect()) as {
+      IPAM?: { Config?: Array<{ Subnet?: string }> | null };
+    };
+    return (info.IPAM?.Config ?? []).map((c) => c.Subnet ?? '').filter((x) => x !== '');
   }
 
   /** Does the proxy's current config contain header injections (i.e. does it generate a CA)? */
@@ -1805,7 +1817,13 @@ export class DockerProvider implements SandboxProvider {
       }
       const pc = this.docker.getContainer(pid);
       const old = (await getFile(pc, PROXY_CONFIG_PATH, MiB)).data;
-      const next = Buffer.from(proxyConfigJson(network));
+      // A proxy of an older abox has no `clients` in its config, and its runtime rejects the key.
+      const legacy = !proxyConfigHas(old, 'clients');
+      const next = Buffer.from(
+        proxyConfigJson(network, {
+          clients: legacy ? null : await this.proxyClients(internalNetName(short)),
+        }),
+      );
       await this.writeProxyConfig(pid, next);
       if (!(await pc.inspect()).State.Running) return; // `start` brings it up with the new config
       try {
