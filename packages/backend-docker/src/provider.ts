@@ -3102,10 +3102,15 @@ export class DockerProvider implements SandboxProvider {
   /**
    * Removes snapshot images of sandbox `id` that lost their tag (a snapshot under the same name
    * taken by another process at the same time), optionally only those older than `minAgeMs`, so
-   * that an image another process is committing right now is left alone. An image a container
-   * still uses cannot be removed and stays.
+   * that an image another process is committing right now is left alone. `replaced` names a
+   * snapshot just taken: an untagged image under its name created in an earlier second lost the
+   * tag to it and goes at once. An image a container still uses cannot be removed and stays.
    */
-  private async removeUntaggedSnapshots(id: SandboxId, minAgeMs = 0): Promise<void> {
+  private async removeUntaggedSnapshots(
+    id: SandboxId,
+    minAgeMs = 0,
+    replaced?: { name: string; created: number },
+  ): Promise<void> {
     const imgs = await this.docker.listImages({
       all: true,
       filters: { label: [`${LABEL.snapshotOf}=${id}`] },
@@ -3114,7 +3119,12 @@ export class DockerProvider implements SandboxProvider {
     for (const i of imgs) {
       const tags = (i.RepoTags ?? []).filter((t) => t !== '<none>:<none>');
       if (tags.length > 0 || !this.ownsInstance(i.Labels)) continue;
-      if (minAgeMs > 0 && now - (i.Created ?? now) < minAgeMs / 1000) continue;
+      const created = i.Created ?? now;
+      const lostTag =
+        replaced !== undefined &&
+        i.Labels?.[LABEL.snapshotName] === replaced.name &&
+        created < replaced.created;
+      if (!lostTag && minAgeMs > 0 && now - created < minAgeMs / 1000) continue;
       await this.docker
         .getImage(i.Id)
         .remove()
@@ -3153,17 +3163,19 @@ export class DockerProvider implements SandboxProvider {
           ...extraChanges,
         ].join('\n'),
       } as unknown as unknown as { repo: string });
-      if (previous !== undefined) {
-        const now = (await this.imageInspect(`${snapshotRepo(short)}:${name}`))?.Id;
+      const taken = await this.imageInspect(`${snapshotRepo(short)}:${name}`);
+      if (previous !== undefined && taken?.Id !== previous) {
         // still in use (the sandbox was restored from it): it goes with the sandbox
-        if (now !== previous)
-          await this.docker
-            .getImage(previous)
-            .remove()
-            .catch(() => undefined);
+        await this.docker
+          .getImage(previous)
+          .remove()
+          .catch(() => undefined);
       }
       // left over from a snapshot under the same name that another process took at the same time
-      await this.removeUntaggedSnapshots(id, 10 * 60 * 1000).catch(() => undefined);
+      const replaced = taken
+        ? { name, created: Math.floor(Date.parse(taken.Created) / 1000) }
+        : undefined;
+      await this.removeUntaggedSnapshots(id, 10 * 60 * 1000, replaced).catch(() => undefined);
       return `${snapshotRepo(short)}:${name}`;
     });
   }
