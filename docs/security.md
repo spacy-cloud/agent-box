@@ -127,7 +127,11 @@ Mount checks happen in the core, not in the backend.
   files (not what the sandbox changed them to) and reports `stats.ignored`.
 - **Dangerous files are flagged on export.** Files that are executed later on the host (git hooks,
   `.envrc`, `package.json` scripts, CI files) are a back channel. The export diff flags changes
-  to them specially.
+  to them specially. So is the configuration of coding agents that run on the host: `.claude/`
+  (hooks), `.mcp.json` and the folders of other agents (MCP servers start commands), and instruction
+  files such as `CLAUDE.md` and `AGENTS.md` (they steer the next agent session on the host). A
+  symlink in place of such a directory (`.claude -> tools/cfg`) is flagged as well, as is any new
+  symlink with a dot name at the top of a folder.
 - **Symlinks are data in an export, never links on your machine.** Export never follows a symlink
   of the workspace. The tree is compared with the baseline link by link: a link the project
   already had (also an absolute one, e.g. `data -> /srv/datasets`) is unchanged and not a change;
@@ -363,7 +367,9 @@ there already listens on the host), and UDP.
   store; all other hosts are tunnelled without inspection. This is the most important protection
   against exfiltration through prompt injection.
 - **`inject: env` and `inject: file`** place the value inside the sandbox, so the agent and any code
-  in it can read it. They require approval and show a warning.
+  in it can read it. They require approval and show a warning. An `inject: file` path inside the
+  workspace or a mount is refused: the file would otherwise end up in exports, in the host
+  project's git objects (`--format branch`) or in a host directory.
 - Output from sandboxes passes through a filter that masks known secret values. This is **best
   effort and no guarantee**.
 - **Snapshots contain `inject: env` and `inject: file` secrets**, because they are copies of the

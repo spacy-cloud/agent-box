@@ -22,6 +22,7 @@ import {
 } from '../secrets/inject.js';
 import { SKILLS_DIR_ENV, skillSpecFiles } from '../skill/index.js';
 import { expandNetworkPresets } from '../template/network-presets.js';
+import { secretFileInside } from '../template/resolve.js';
 import { SKILLS_DIR, isolationAtLeast, makeSandboxId, parseSandboxId } from '../types.js';
 import type {
   AccessMode,
@@ -411,6 +412,22 @@ export async function createSandbox(
     target: m.target,
     access: m.access,
   }));
+  // A secret file inside the workspace or a mount would end up in exports or on the host (also mounts given at create).
+  for (const x of template.secrets) {
+    if (x.inject !== 'file' || !x.path) continue;
+    const inside = secretFileInside(
+      x.path,
+      template.workspace.path,
+      mounts.map((m) => m.target),
+    );
+    if (inside) {
+      throw new AboxError(
+        'invalid_input',
+        `the secret ${x.ref} would be written into ${inside}, which is exported or shared with the host`,
+        { hint: `Put secret files outside the workspace and mounts (e.g. /run/secrets/${x.ref}).` },
+      );
+    }
+  }
   // As typed, for the policy check of a human's explicit roots only (see `lexicalPath`).
   const mountsLexical = mountSpecs.map((m) => lexicalPath(m.source, { home: I.home, cwd: base }));
   if (skills.length > 0) {
