@@ -1,9 +1,17 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, openSync, closeSync, writeSync, chmodSync, existsSync } from 'node:fs';
+import {
+  openSync,
+  closeSync,
+  writeSync,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AboxError } from '../errors.js';
-import type { AboxPaths } from '../config/paths.js';
+import { ensurePrivateDir, type AboxPaths } from '../config/paths.js';
 import { LOCAL_HOST_ID, type HostAudit, type HostProfile, type PortForward } from './model.js';
 import { isHostname, isSshAlias, validateHostProfile } from './schema.js';
 
@@ -196,12 +204,28 @@ export function ensureHardenedConfig(env: HostsEnv, mode: SshMode): string {
   const dir = join(env.runtimeDir, 'ssh');
   const name = `abox-${mode}-${createHash('sha256').update(text).digest('hex').slice(0, 12)}.conf`;
   const path = join(dir, name);
-  if (existsSync(path)) return path;
-  mkdirSync(env.runtimeDir, { recursive: true, mode: 0o700 });
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
+  ensurePrivateDir(env.runtimeDir);
+  ensurePrivateDir(dir);
+  if (existsSync(path)) {
+    // The name is the hash of the content: a file under that name is only taken as it is when it is
+    // ours, private and unchanged; anything else is replaced.
+    if (isOwnPrivateFileWith(path, text)) return path;
+    rmSync(path, { force: true });
+  }
   writeConfigFile(path, text);
   return path;
+}
+
+function isOwnPrivateFileWith(path: string, text: string): boolean {
+  try {
+    const st = lstatSync(path);
+    const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+    if (!st.isFile() || (uid !== undefined && st.uid !== uid) || (st.mode & 0o077) !== 0)
+      return false;
+    return readFileSync(path, 'utf8') === text;
+  } catch {
+    return false;
+  }
 }
 
 export function writeConfigFile(path: string, text: string): void {

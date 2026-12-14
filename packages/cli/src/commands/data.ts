@@ -296,7 +296,17 @@ with "abox snapshot rm". A sandbox name that is "ls" or "rm" needs its id here.`
             if (o.format === 'diff' || o.format === 'patch') {
               if (writtenTo) return `${summary}; ${o.format} written to ${writtenTo}`;
               cli.info(summary);
-              return r.content ?? '';
+              const content = r.content ?? '';
+              // On a terminal, escape sequences in files of the sandbox would act on it: show them
+              // escaped. A pipe or file gets the exact patch.
+              if (!cli.stdoutIsTerminal) return content;
+              const shown = safe(content);
+              if (shown !== content) {
+                cli.warn(
+                  'control characters in the changes are shown escaped; use --out <file> for the exact patch',
+                );
+              }
+              return shown;
             }
             if (o.format === 'branch') {
               return `${summary}\nbranch ${r.branch ?? '?'} at ${r.commit?.slice(0, 12) ?? '?'}\n  review: git log -p ${r.branch ?? ''}   merge: git merge ${r.branch ?? ''}`;

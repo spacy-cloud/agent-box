@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { ensurePrivateDir } from '../config/paths.js';
 import { AboxError } from '../errors.js';
 import { getEffectiveSshConfig } from './effective.js';
 import { run } from './exec.js';
@@ -280,7 +281,8 @@ async function scanViaSsh(
     }
   }
   const tmpRoot = join(env.runtimeDir, 'tmp');
-  mkdirSync(tmpRoot, { recursive: true, mode: 0o700 });
+  ensurePrivateDir(env.runtimeDir);
+  ensurePrivateDir(tmpRoot);
   const dir = mkdtempSync(join(tmpRoot, 'scan-'));
   try {
     // Throwaway known_hosts for the TARGET only; the hops are checked strictly against the real

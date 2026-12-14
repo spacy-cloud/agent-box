@@ -60,7 +60,10 @@ describe('prepareWorkspace', () => {
     it('the premise: plain git status DOES run the driver once .gitattributes activates it', async () => {
       const { src, marker } = await repoWithDrivers();
       await write(join(src, '.gitattributes'), '* filter=evil\n');
-      await write(join(src, 'src/a.txt'), 'alpha\nchanged\n'); // racy-clean files are not re-hashed
+      // Same size, other content: git has to read the file (through the filter) to tell whether it
+      // changed. A change of size alone would be "modified" without reading it, unless the entry
+      // happens to be racily clean, which made this test depend on timing.
+      await write(join(src, 'src/a.txt'), 'alpha\nbetx\n');
       // (a required filter that fails makes git fail; the marker is what matters)
       spawnSync('git', ['status', '--porcelain'], {
         cwd: src,
@@ -79,7 +82,7 @@ describe('prepareWorkspace', () => {
       // what an earlier rw mount sandbox could have left behind
       await write(join(src, '.gitattributes'), '* filter=evil diff=evil merge=evil\n');
       await write(join(src, 'src/.gitattributes'), '*.txt filter=evil\n');
-      await write(join(src, 'src/a.txt'), 'alpha\nchanged\n');
+      await write(join(src, 'src/a.txt'), 'alpha\nbetx\n'); // same size: content is compared (see above)
       const r = await prepareWorkspace({
         ...common,
         mode: 'mount',

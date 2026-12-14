@@ -224,6 +224,8 @@ export function rawRequest(
       if (keepOpen && data.includes('\r\n\r\n')) finish();
     });
     socket.on('end', () => !keepOpen && finish());
+    // closed by the proxy without an error (also when keepOpen): resolve with what arrived
+    socket.on('close', finish);
     socket.on('error', reject);
     socket.write(payload);
   });
