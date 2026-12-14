@@ -1033,6 +1033,11 @@ function notOwner(ctx: AgentContext, sandbox: SandboxRef, f: Findings): void {
 export interface ExecOptions {
   /** Shown to the approver and bound into the digest. */
   command?: string;
+  /**
+   * Everything besides the command that the approval is bound to (working directory, environment,
+   * stdin, timeout): part of the stored request, so the human sees what is approved. Values masked.
+   */
+  shown?: Record<string, unknown>;
   humanConfirmed?: boolean;
 }
 
@@ -1070,6 +1075,7 @@ export function evaluateExec(
       context: ctx.id,
       sandbox: sandbox.id,
       command: opts.command,
+      ...(opts.shown ?? {}),
     },
   };
 }
