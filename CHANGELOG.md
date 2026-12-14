@@ -538,6 +538,13 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 ### Security
 
+- `mount` workspaces: places in the work tree from which git on the host runs code according to the git
+  configuration (the `core.hooksPath` directory, programs that config keys name by a path into the project such as
+  `core.fsmonitor`, config files included from the project) are read-only like `.git`: their top-level entry in the
+  project (for example all of `.husky`) is mounted read-only, and `create` says so; one that does not exist yet is
+  a warning at create, as is a top-level symbolic link on the way. Included config files count whether they exist
+  or not; the export reports a new `.git` below the project folder that belongs to no submodule. A mounted folder
+  without git: `create` warns that the sandbox can create a `.git`, and the export flags a new one as `NEW .git` with a warning ([security](docs/security.md#mounts)).
 - Docker `allowlist`: the internal network of a sandbox is created without an address on the host (a bridge
   without IPv4 address); an engine that keeps a host gateway there anyway (rootful Podman) refuses `allowlist`, as
   do Docker versions with the internal DNS leak (CVE-2024-29018). An allowlist sandbox created before keeps its old
