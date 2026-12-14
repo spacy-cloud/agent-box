@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { NetworkEvent } from '@abox/core';
 
 export {
+  clientAllowed,
   compileAllowEntry,
   compileAllowlist,
   formatIp,

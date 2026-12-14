@@ -68,6 +68,31 @@ export function projectDir(
 }
 
 /**
+ * A project template (`.sandbox/` of a repository) may only name a Python project inside that
+ * repository, the same rule as for its Dockerfile: otherwise a repository could pull
+ * `pyproject.toml` / `uv.lock` of any host directory into an image. User and builtin templates
+ * are the user's own. Symlinks are resolved before the comparison.
+ */
+async function assertInsideProject(template: ResolvedTemplate, dir: string): Promise<void> {
+  const source = template.source;
+  if (source.kind !== 'project' || !source.path) return;
+  const projectRoot = path.dirname(path.dirname(source.path));
+  const real = async (p: string): Promise<string> => fs.realpath(p).catch(() => path.resolve(p));
+  const [resolved, root] = await Promise.all([real(dir), real(projectRoot)]);
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  if (resolved !== root && !resolved.startsWith(prefix)) {
+    throw new AboxError(
+      'template_invalid',
+      `python.project "${template.python?.project}" (${dir}) is outside the project ${projectRoot}`,
+      {
+        issues: [{ path: 'python.project', message: 'outside the project' }],
+        hint: 'A project template may only use a Python project inside its own repository.',
+      },
+    );
+  }
+}
+
+/**
  * Reads `pyproject.toml` (required) and `uv.lock` (optional) of the template's project.
  * Returns undefined when the template has no `python.project`.
  */
@@ -77,6 +102,7 @@ export async function loadProject(
 ): Promise<ProjectFiles | undefined> {
   const dir = projectDir(template, opts);
   if (dir === undefined) return undefined;
+  await assertInsideProject(template, dir);
   const pyproject = await readRegular(path.join(dir, 'pyproject.toml'), 'pyproject.toml');
   if (!pyproject) {
     throw new AboxError(

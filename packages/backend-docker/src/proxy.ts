@@ -155,16 +155,23 @@ export async function ensureProxyImage(
 
 /**
  * The JSON the proxy reads from `/etc/abox-proxy/config.json`. Contains secrets: file only.
- * `hostNetworks: null` is for a proxy container of an older abox whose runtime does not know the
- * key (it rejects unknown keys); such a proxy does without it until the sandbox is recreated.
+ * `clients: null` is for a proxy container of an older abox whose runtime does not know the key
+ * (it rejects unknown keys); such a proxy serves without the check until the sandbox is recreated.
+ * `hostNetworks: null` likewise: such a proxy does without it until the sandbox is recreated.
  */
 export function proxyConfigJson(
   net: NetworkSpec,
-  opts: { hostNetworks?: readonly string[] | null } = {},
+  opts: { clients: readonly string[] | null; hostNetworks?: readonly string[] | null },
 ): string {
+  const { clients } = opts;
+  if (clients !== null && clients.length === 0) {
+    // without them the proxy would serve anyone who reaches it, injected secrets included
+    throw new AboxError('internal', 'The egress proxy needs the subnet of its sandbox network');
+  }
   const hostNetworks = opts.hostNetworks === undefined ? [] : opts.hostNetworks;
   return JSON.stringify({
     listen: { host: '0.0.0.0', port: PROXY_PORT },
+    ...(clients !== null ? { clients } : {}),
     allow: net.allow,
     blockPrivate: net.blockPrivate,
     privateExceptions: net.privateExceptions,

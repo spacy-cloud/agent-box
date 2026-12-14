@@ -270,6 +270,26 @@ export function blockedReason(address, exceptions = [], hostNetworks = []) {
 }
 
 /**
+ * May a client at `address` use the proxy? With no `clients` configured, everyone may (the
+ * network around the proxy is the only fence). Otherwise the source address must lie in one of
+ * the CIDRs; an IPv4 address seen through an IPv4-mapped IPv6 socket counts as IPv4.
+ *
+ * @param {string | undefined} address remote address of the socket
+ * @param {readonly string[]} clients CIDRs
+ */
+export function clientAllowed(address, clients) {
+  if (clients.length === 0) return true;
+  if (typeof address !== 'string') return false;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  const ip = parseIp(mapped ? mapped[1] : address);
+  if (!ip) return false;
+  return clients.some((c) => {
+    const cidr = parseCidr(c);
+    return cidr !== undefined && cidrContains(cidr, ip);
+  });
+}
+
+/**
  * True if the proxy must refuse to connect to `address` when `blockPrivate` is on.
  * @param {string} address
  * @param {readonly string[]} [exceptions] `privateExceptions` CIDRs
@@ -548,6 +568,7 @@ export function matchAllowlist(allow, host, port) {
 
 const TOP_LEVEL_KEYS = new Set([
   'listen',
+  'clients',
   'allow',
   'blockPrivate',
   'privateExceptions',
@@ -630,6 +651,23 @@ export function validateProxyConfig(input) {
           listen.port = /** @type {number} */ (l.port);
         }
       }
+    }
+  }
+
+  // clients: the networks the proxy serves (its own sandbox); empty = everyone who can connect
+  /** @type {string[]} */
+  const clients = [];
+  if (cfg.clients !== undefined) {
+    if (!Array.isArray(cfg.clients)) {
+      errors.push('clients: must be an array of CIDR strings');
+    } else if (cfg.clients.length > 64) {
+      errors.push('clients: too many entries (max 64)');
+    } else {
+      cfg.clients.forEach((c, i) => {
+        if (typeof c !== 'string' || parseCidr(c) === undefined)
+          errors.push(`clients[${i}]: invalid CIDR`);
+        else clients.push(c);
+      });
     }
   }
 
@@ -819,7 +857,15 @@ export function validateProxyConfig(input) {
 
   if (errors.length > 0) return { ok: false, errors };
 
-  const config = { listen, allow, blockPrivate, privateExceptions, hostNetworks, injections };
+  const config = {
+    listen,
+    clients,
+    allow,
+    blockPrivate,
+    privateExceptions,
+    hostNetworks,
+    injections,
+  };
   if (stateDir !== undefined) config.stateDir = stateDir;
   if (upstreamCaFile !== undefined) config.upstreamCaFile = upstreamCaFile;
   if (dnsOverrides !== undefined) config.dnsOverrides = dnsOverrides;

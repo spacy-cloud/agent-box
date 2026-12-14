@@ -254,6 +254,46 @@ describe('extractArchiveSafe', () => {
     await expect(fs.access(path.join(dir, 'pwn.txt'))).rejects.toThrow();
   });
 
+  it('a refused archive leaves none of its links behind (chains through other links, then an absolute one)', async () => {
+    const dest = path.join(dir, 'out');
+    await expect(
+      extractArchiveSafe(
+        await evil([
+          { name: 'w/', type: 'directory' },
+          { name: 'w/d/', type: 'directory' },
+          { name: 'w/d/sub', type: 'symlink', linkname: '..' },
+          { name: 'w/s', type: 'symlink', linkname: 'd/sub' },
+          { name: 'w/t', type: 'symlink', linkname: 's/..' },
+          { name: 'w/x', type: 'symlink', linkname: '/etc' },
+        ]),
+        dest,
+      ),
+    ).rejects.toMatchObject({ code: 'policy_denied' });
+    for (const n of ['d/sub', 's', 't', 'x']) {
+      await expect(fs.lstat(path.join(dest, n)), n).rejects.toThrow();
+    }
+  });
+
+  it('the chain check over the finished tree removes every link it made, not only the first bad one', async () => {
+    const dest = path.join(dir, 'out2');
+    await expect(
+      extractArchiveSafe(
+        await evil([
+          { name: 'w/', type: 'directory' },
+          { name: 'w/d/', type: 'directory' },
+          { name: 'w/d/sub', type: 'symlink', linkname: '..' },
+          { name: 'w/s', type: 'symlink', linkname: 'd/sub' },
+          { name: 'w/t', type: 'symlink', linkname: 's/..' },
+          { name: 'w/u', type: 'symlink', linkname: 't/..' },
+        ]),
+        dest,
+      ),
+    ).rejects.toMatchObject({ code: 'policy_denied' });
+    for (const n of ['d/sub', 's', 't', 'u']) {
+      await expect(fs.lstat(path.join(dest, n)), n).rejects.toThrow();
+    }
+  });
+
   it('replaces an existing symlink target instead of following it', async () => {
     const dest = path.join(dir, 'out');
     await fs.mkdir(dest);

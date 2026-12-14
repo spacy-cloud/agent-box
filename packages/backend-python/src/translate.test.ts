@@ -201,6 +201,29 @@ describe('loadProject', () => {
     expect(p?.lock).toBeUndefined();
   });
 
+  it('a project template may only use a Python project inside its own repository', async () => {
+    const repo = await project({ 'pyproject.toml': PYPROJECT });
+    await mkdir(join(repo, '.sandbox'));
+    await mkdir(join(repo, 'svc'));
+    await writeFile(join(repo, 'svc', 'pyproject.toml'), PYPROJECT);
+    const outside = await project({ 'pyproject.toml': PYPROJECT, 'uv.lock': 'host lock' });
+    await symlink(outside, join(repo, 'linked'));
+    const fromRepo = (p: string): ResolvedTemplate => ({
+      ...t(p),
+      source: { kind: 'project' as const, path: join(repo, '.sandbox', 'sandbox.yaml') },
+    });
+    expect((await loadProject(fromRepo('..')))?.dir).toBe(repo);
+    expect((await loadProject(fromRepo('../svc')))?.dir).toBe(join(repo, 'svc'));
+    for (const p of [outside, '../..', '../linked']) {
+      await expect(loadProject(fromRepo(p))).rejects.toMatchObject({
+        code: 'template_invalid',
+        message: expect.stringContaining('outside the project'),
+      });
+    }
+    // A user template is the user's own: no such limit.
+    expect((await loadProject(t(outside)))?.dir).toBe(outside);
+  });
+
   it('refuses symlinked project files', async () => {
     const outside = await project({ secret: 'host secret' });
     const dir = await project(
