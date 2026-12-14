@@ -171,7 +171,7 @@ killed by the timeout gives 5. A reader that goes away (`abox ls | head -1`) is 
 | `~/.local/share/abox/logs/`                  | per-sandbox command output (mode 0600, rotated, three days by default)                                                                             |
 | `~/.local/share/abox/sandboxes/`, `exports/` | workspace staging per sandbox; exports made by agents                                                                                              |
 | `~/.cache/abox/`                             | disposable caches (for example VM base images)                                                                                                     |
-| `$XDG_RUNTIME_DIR/abox/`                     | sockets and pid files (fallback `/tmp/abox-<uid>`)                                                                                                 |
+| `$XDG_RUNTIME_DIR/abox/`                     | sockets and pid files (fallback `/tmp/abox-<uid>`; must be a real directory owned by you, else abox stops)                                         |
 
 Directories are created with mode 0700. `ABOX_HOME=<dir>` moves everything to
 `<dir>/{config,data,cache,run}`; this is how the test suites and this documentation isolate

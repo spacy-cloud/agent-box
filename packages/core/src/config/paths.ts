@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
+import { AboxError } from '../errors.js';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
@@ -82,19 +83,36 @@ export function resolvePaths(env: NodeJS.ProcessEnv = process.env): AboxPaths {
   };
 }
 
+/**
+ * Creates `dir` (mode 0700) and makes sure it is private: a real directory, not a symlink, owned
+ * by this user. For the runtime directory, which falls back to a shared temp directory where
+ * another local user could create `abox-<uid>` first; ssh configs, sockets and scan files go
+ * there.
+ */
+export function ensurePrivateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new AboxError('conflict', `${dir} is not a real directory (symlink or file)`, {
+      hint: 'Remove it, or set XDG_RUNTIME_DIR to a private directory.',
+    });
+  }
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined;
+  if (uid !== undefined && st.uid !== uid) {
+    throw new AboxError('conflict', `${dir} belongs to another user (uid ${st.uid})`, {
+      hint: 'Another account created it first. Set XDG_RUNTIME_DIR to a private directory, or ask an administrator to remove it.',
+    });
+  }
+  chmodSync(dir, 0o700);
+}
+
 /** Create all abox directories with mode 0700 (also tightens existing abox-owned directories). */
 export function ensureDirs(paths: AboxPaths): AboxPaths {
-  const dirs = [
-    paths.configDir,
-    paths.templatesDir,
-    paths.dataDir,
-    paths.logsDir,
-    paths.cacheDir,
-    paths.runtimeDir,
-  ];
+  const dirs = [paths.configDir, paths.templatesDir, paths.dataDir, paths.logsDir, paths.cacheDir];
   for (const dir of dirs) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
   }
+  ensurePrivateDir(paths.runtimeDir);
   return paths;
 }
