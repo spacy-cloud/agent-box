@@ -114,12 +114,12 @@ export function mcpSnippet(agent: AgentName): {
     case 'orca':
       return {
         description:
-          'Orca: use the HTTP server instead of stdio. Start "abox mcp serve --http 127.0.0.1:8765", create a token with "abox token create orca --label orca", then configure:',
+          'Orca: use the HTTP server instead of stdio. Start "abox mcp serve --http 127.0.0.1:8765", create a token with "abox token create orca --label orca" and export it as ABOX_MCP_TOKEN in the shell that starts the agent. Never write the token into a project file: every sandbox with a copy of the project would have it. Then configure:',
         json: {
           mcpServers: {
             abox: {
               url: 'http://127.0.0.1:8765/mcp',
-              headers: { Authorization: 'Bearer <token from abox token create orca>' },
+              headers: { Authorization: 'Bearer ${ABOX_MCP_TOKEN}' },
             },
           },
         },
