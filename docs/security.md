@@ -568,11 +568,13 @@ A right that is not granted is denied outright, regardless of mode.
 bound to profile rights.
 
 An approval for a command covers the whole call, not only the command line: the request shows the
-working directory, the environment, stdin (size, SHA-256 and the beginning) and the timeout, and
-the approval is bound to exactly these. Only secrets abox knows are masked there: a value that merely
-looks like one (`token=…`) is shown, because hiding it would hide what runs. A value longer than 2000
-characters is shown by size, SHA-256 and its beginning. Where the command line in the request was
-shortened or had parts redacted by shape, `commandAsRun` shows it in full. One agent can have at most
+working directory, the environment, stdin (with size and SHA-256) and the timeout, and the approval
+is bound to exactly these. Only secrets abox knows are masked there: a value that merely looks like
+one (`token=…`) is shown, because hiding it would hide what runs. Every part is shown in full: an
+agent's request whose command, an env value or stdin is longer than 16 000 characters is refused
+(`policy_denied`) instead of being approved partly unseen; the agent can write such a script to a
+file in the sandbox and run that. Where the command line in the request was shortened or had parts
+redacted by shape, `commandAsRun` shows it in full. One agent can have at most
 `limits.maxPendingApprovals` (default 10) undecided requests at a time; further requests are refused
 until some are decided, so a flood cannot hide the request that matters.
 
