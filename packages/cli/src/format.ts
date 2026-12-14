@@ -3,9 +3,26 @@
 // Control characters, bidi overrides and zero-width characters.
 const CONTROL_RE = new RegExp(
   // eslint-disable-next-line no-control-regex
-  '[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069]',
+  '[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\ufeff]',
   'g',
 );
+
+// What JSON.stringify leaves raw but a terminal may act on: DEL, C1 controls, bidi and zero-width.
+const JSON_RAW_RE = new RegExp(
+  '[\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069\\ufeff]',
+  'g',
+);
+
+/**
+ * JSON text for output: like `JSON.stringify`, with DEL, C1 controls, bidi and zero-width
+ * characters written as `\uXXXX` escapes (same value, but inert on a terminal).
+ */
+export function jsonText(value: unknown, indent?: number): string {
+  return JSON.stringify(value, null, indent).replace(
+    JSON_RAW_RE,
+    (c) => `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`,
+  );
+}
 
 /**
  * Makes text safe to print on a terminal: control characters (including ESC, so no ANSI

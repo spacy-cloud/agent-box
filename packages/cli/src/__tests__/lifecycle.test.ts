@@ -315,6 +315,27 @@ describe('files', () => {
     await run(t, ['exec', id, '--', 'rm', 'esc.txt']);
   });
 
+  it('JSON output escapes DEL, C1 controls, bidi and zero-width characters and keeps the value', async () => {
+    const evil =
+      'A\u009b2J\u009d0;x\u009cB\u007fC\u202eD\u2066E\u2069F\u200bG\u061cH\ufeffI\u2028J';
+    await run(t, [
+      'exec',
+      id,
+      '--',
+      'node',
+      '-e',
+      `require('fs').writeFileSync('evil.txt', ${JSON.stringify(evil)} + '\\n')`,
+    ]);
+    const r = await run(t, ['export', id, '--format', 'diff', '--json'], { ttyOut: true });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).not.toMatch(
+      // eslint-disable-next-line no-control-regex
+      /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/,
+    );
+    expect(String(r.json.data.content)).toContain(`+${evil}`);
+    await run(t, ['exec', id, '--', 'rm', 'evil.txt']);
+  });
+
   it('validates cp arguments', async () => {
     const both = await run(t, ['cp', `${id}:/a`, `${id}:/b`, '--json']);
     expect(both.code).toBe(2);
