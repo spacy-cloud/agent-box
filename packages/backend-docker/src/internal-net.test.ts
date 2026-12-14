@@ -104,6 +104,48 @@ describe('status reports an internal network with host gateway', () => {
   });
 });
 
+describe('status reports running allowlist sandboxes with a host address', () => {
+  function engine(gateway: boolean): Docker {
+    return {
+      ...fakeEngine({ rootless: false, gateway: false, version: '29.1.0' }),
+      listContainers: async (o: { filters?: { status?: string[] } }) =>
+        o.filters?.status?.includes('running')
+          ? [
+              {
+                Id: 'c1',
+                Labels: {
+                  'abox.managed': '1',
+                  'abox.role': 'sandbox',
+                  'abox.id': 'local/aaaaaaaa',
+                  'abox.backend': 'docker',
+                  'abox.network-mode': 'allowlist',
+                },
+              },
+            ]
+          : [],
+      getNetwork: () => ({
+        inspect: async () => ({
+          IPAM: {
+            Config: [{ Subnet: '172.30.0.0/16', ...(gateway ? { Gateway: '172.30.0.1' } : {}) }],
+          },
+        }),
+      }),
+    } as unknown as Docker;
+  }
+
+  it('warns about a running one whose internal network keeps a host gateway', async () => {
+    const st = await new DockerProvider(host, { docker: engine(true), proxy: assets }).status();
+    expect(st.warnings.join('\n')).toMatch(
+      /running allowlist sandbox created by an older version of abox \(local\/aaaaaaaa\)/,
+    );
+  });
+
+  it('is quiet when its network has no host address', async () => {
+    const st = await new DockerProvider(host, { docker: engine(false), proxy: assets }).status();
+    expect(st.warnings.join('\n')).not.toMatch(/older version of abox/);
+  });
+});
+
 describe('start of an allowlist sandbox created before the network change', () => {
   /** A stopped allowlist sandbox whose internal network has (or has not) a host gateway. */
   function engineWithSandbox(gateway: boolean): { docker: Docker; started: string[] } {

@@ -15,6 +15,7 @@ import {
   formatDuration,
   formatRelative,
   formatTime,
+  jsonText,
   oneLine,
   renderTable,
   safe,
@@ -182,7 +183,7 @@ export function registerOps(program: Command, cli: Cli): void {
         if (o.jsonl) {
           // Newest N entries, oldest first.
           const newest = await rt.abox.queryAudit(cli.caller(), { ...filter, order: 'desc' });
-          for (const e of newest.reverse()) cli.out(`${JSON.stringify(e)}\n`);
+          for (const e of newest.reverse()) cli.out(`${jsonText(e)}\n`);
           return;
         }
         const entries = (

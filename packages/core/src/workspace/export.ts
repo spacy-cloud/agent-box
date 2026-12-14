@@ -416,6 +416,48 @@ async function doExport(
   for (const s of skipped) {
     if (s.reason.startsWith('symlink named')) flagged.push({ path: s.path, reason: s.reason });
   }
+  // A git repository under another name: git run in that folder, or with it as its directory,
+  // reads its config and runs what it says. As git sees it, a folder is one with HEAD and a
+  // `commondir` file (a worktree's administrative folder: config, objects and refs are where
+  // commondir points, `config.worktree` is read too), or with config, objects/ and refs/ (also
+  // the folder a commondir points to). Reported when the sandbox added or changed one of its parts.
+  const PARTS = ['HEAD', 'commondir', 'config', 'config.worktree'];
+  const repoDirs = new Set<string>();
+  for (const p of sandboxEntries.keys()) {
+    const slash = p.lastIndexOf('/');
+    if (PARTS.includes(p.slice(slash + 1))) repoDirs.add(slash < 0 ? '' : p.slice(0, slash));
+  }
+  for (const d of repoDirs) {
+    const at = (name: string): string => (d === '' ? name : `${d}/${name}`);
+    const isDir = async (name: string): Promise<boolean> => {
+      const prefix = `${at(name)}/`;
+      for (const k of sandboxEntries.keys()) if (k.startsWith(prefix)) return true;
+      try {
+        return (await lstat(join(treeRoot, at(name)))).isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    const has = (name: string): boolean => sandboxEntries.has(at(name));
+    const repo =
+      (has('HEAD') && has('commondir')) ||
+      (has('config') && (await isDir('objects')) && (await isDir('refs')));
+    if (!repo) continue;
+    const changed = PARTS.some((name) => {
+      const x = sandboxEntries.get(at(name));
+      return x !== undefined && baseEntries.get(at(name))?.oid !== x.oid;
+    });
+    if (!changed) continue;
+    const where = d === '' ? 'the top of your project folder' : d;
+    flagged.push({
+      path: d === '' ? 'HEAD' : d,
+      reason:
+        'a git repository directory (HEAD with commondir, or config with objects and refs) without the name .git: git run in or with it reads its config and runs what it says',
+    });
+    warnings.push(
+      `${where} holds a git repository directory (HEAD with commondir, or config with objects and refs). If the sandbox created it, delete it before you run git there or point git at it.`,
+    );
+  }
 
   // 5. compute changes -----------------------------------------------------------
   const selected = (p: string): boolean =>

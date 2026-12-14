@@ -180,15 +180,23 @@ export function proxyConfigJson(
   });
 }
 
-/** Whether a proxy config (as read from the container) has a top-level key. */
-export function proxyConfigHas(config: Buffer | string, key: string): boolean {
+/**
+ * The top-level keys of a proxy config as read from the container, or `undefined` when it is no
+ * JSON object (unreadable: nothing can be told about the proxy from it).
+ */
+export function proxyConfigKeys(config: Buffer | string): Set<string> | undefined {
   try {
     const v = JSON.parse(config.toString()) as unknown;
-    return typeof v === 'object' && v !== null && Object.hasOwn(v, key);
+    return typeof v === 'object' && v !== null && !Array.isArray(v)
+      ? new Set(Object.keys(v))
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
+
+/** The most bytes of a proxy config read back from the container (rules and injections fit well). */
+export const PROXY_CONFIG_READ_MAX = 16 * 1024 * 1024;
 
 export interface ProxyLogEvent {
   ts?: number;

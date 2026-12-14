@@ -117,4 +117,23 @@ describe('followJsonLines', () => {
     await done;
     expect(events).toEqual([{ status: 'ä' }, { stream: 'b' }]);
   });
+
+  it('rejects when the callback throws, and reads no further', async () => {
+    const s = new PassThrough();
+    const events: unknown[] = [];
+    const done = followJsonLines(s, (e) => {
+      events.push(e);
+      throw new Error('callback broke');
+    });
+    s.write('{"stream":"a"}\n{"stream":"b"}\n');
+    await expect(done).rejects.toThrow('callback broke');
+    expect(events).toEqual([{ stream: 'a' }]);
+  });
+
+  it('counts the limit in characters and says so', async () => {
+    const s = new PassThrough();
+    const done = followJsonLines(s, () => undefined, 90);
+    s.write(Buffer.from(`{"status":"${'ä'.repeat(80)}`)); // 91 characters, 171 bytes
+    await expect(done).rejects.toThrow('longer than 90 characters');
+  });
 });
