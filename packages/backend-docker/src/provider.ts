@@ -819,6 +819,28 @@ export class DockerProvider implements SandboxProvider {
     return { host, short };
   }
 
+  /** Tail of the operations per sandbox that must not overlap (see `serial`). */
+  private readonly serials = new Map<string, Promise<unknown>>();
+
+  /**
+   * Runs `fn` after every earlier `serial` call for the same sandbox has settled. Used so that a
+   * sandbox does not start while a file is written into it as root (stopped sandboxes): the path
+   * check before such a write only holds while nothing inside can change the tree. Per process.
+   */
+  private serial<T>(id: SandboxId, fn: () => Promise<T>): Promise<T> {
+    const prev = this.serials.get(id) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.serials.set(id, tail);
+    void tail.then(() => {
+      if (this.serials.get(id) === tail) this.serials.delete(id);
+    });
+    return run;
+  }
+
   private async load(id: SandboxId): Promise<Docker.ContainerInspectInfo> {
     const { host, short } = this.parseId(id);
     let c: Docker.ContainerInspectInfo;
@@ -1994,53 +2016,55 @@ export class DockerProvider implements SandboxProvider {
   }
 
   async start(id: SandboxId): Promise<void> {
-    return this.guard(async () => {
-      const c = await this.load(id);
-      const labels = c.Config.Labels ?? {};
-      // The deadline may have been moved after creation (`extendExpiry`): labels cannot say.
-      const expires = await effectiveExpiresAt(this.docker.getContainer(c.Id), labels);
-      if (expires > 0 && expires <= Date.now()) {
-        // (no sidecar and secrets for a sandbox that will never run again)
-        if (labels[LABEL.networkMode] === 'allowlist')
-          await this.removeProxyInfrastructure(id, this.parseId(id).short).catch(() => undefined);
-        throw new AboxError('conflict', `Sandbox ${id} has expired and cannot be started`, {
-          hint: 'Remove it (`abox gc` / `abox rm`) and create a new one.',
+    return this.guard(() => this.serial(id, () => this.startNow(id)));
+  }
+
+  private async startNow(id: SandboxId): Promise<void> {
+    const c = await this.load(id);
+    const labels = c.Config.Labels ?? {};
+    // The deadline may have been moved after creation (`extendExpiry`): labels cannot say.
+    const expires = await effectiveExpiresAt(this.docker.getContainer(c.Id), labels);
+    if (expires > 0 && expires <= Date.now()) {
+      // (no sidecar and secrets for a sandbox that will never run again)
+      if (labels[LABEL.networkMode] === 'allowlist')
+        await this.removeProxyInfrastructure(id, this.parseId(id).short).catch(() => undefined);
+      throw new AboxError('conflict', `Sandbox ${id} has expired and cannot be started`, {
+        hint: 'Remove it (`abox gc` / `abox rm`) and create a new one.',
+      });
+    }
+    const { short } = this.parseId(id);
+    if (labels[LABEL.networkMode] === 'allowlist' && !c.State.Running) {
+      // A sandbox created before the internal network lost its host address keeps the old network.
+      const problem = await this.internalNetworkProblemOf(short);
+      if (problem) {
+        throw new AboxError(
+          'unsupported',
+          `Sandbox ${id} was created by an older version of abox and its internal network still has an address on the host (${problem})`,
+          {
+            hint: 'Export what you need (`abox export`), remove the sandbox and create a new one: a new sandbox gets a network without host address.',
+          },
+        );
+      }
+    }
+    if (labels[LABEL.networkMode] === 'allowlist') {
+      const pid = await this.proxyContainerId(short);
+      if (!pid)
+        throw new AboxError('backend_error', `Egress proxy of ${id} is missing`, {
+          hint: 'Remove and recreate the sandbox.',
         });
-      }
-      const { short } = this.parseId(id);
-      if (labels[LABEL.networkMode] === 'allowlist' && !c.State.Running) {
-        // A sandbox created before the internal network lost its host address keeps the old network.
-        const problem = await this.internalNetworkProblemOf(short);
-        if (problem) {
-          throw new AboxError(
-            'unsupported',
-            `Sandbox ${id} was created by an older version of abox and its internal network still has an address on the host (${problem})`,
-            {
-              hint: 'Export what you need (`abox export`), remove the sandbox and create a new one: a new sandbox gets a network without host address.',
-            },
-          );
-        }
-      }
-      if (labels[LABEL.networkMode] === 'allowlist') {
-        const pid = await this.proxyContainerId(short);
-        if (!pid)
-          throw new AboxError('backend_error', `Egress proxy of ${id} is missing`, {
-            hint: 'Remove and recreate the sandbox.',
-          });
-        const restarted = await this.startProxy(pid);
-        // A restarted proxy generates a new CA.
-        // (`updateNetwork` may have removed the injections: then there is no CA to install.)
-        if (restarted && labels['abox.injections'] === '1' && (await this.proxyInjects(pid)))
-          await this.installCa(pid, c.Id);
-      }
-      if (c.State.Running) return;
-      try {
-        await this.docker.getContainer(c.Id).start();
-      } catch (e) {
-        if (statusOf(e) !== 304) throw e;
-      }
-      if (labels[LABEL.tmpFiles] === '1') await this.restoreTmpFiles(c.Id);
-    });
+      const restarted = await this.startProxy(pid);
+      // A restarted proxy generates a new CA.
+      // (`updateNetwork` may have removed the injections: then there is no CA to install.)
+      if (restarted && labels['abox.injections'] === '1' && (await this.proxyInjects(pid)))
+        await this.installCa(pid, c.Id);
+    }
+    if (c.State.Running) return;
+    try {
+      await this.docker.getContainer(c.Id).start();
+    } catch (e) {
+      if (statusOf(e) !== 304) throw e;
+    }
+    if (labels[LABEL.tmpFiles] === '1') await this.restoreTmpFiles(c.Id);
   }
 
   /** Why the internal network of an allowlist sandbox is not acceptable, if it is not. */
@@ -2678,14 +2702,22 @@ export class DockerProvider implements SandboxProvider {
         await this.copyInExec(c, tmpfs, hostPath, dest, { uid, gid });
         return;
       }
-      const ct = this.docker.getContainer(c.Id);
-      await assertStoppedWriteAllowed(ct, dest, uid);
-      await mkdirP(ct, dir, uid, gid);
-      await putArchiveStream(
-        ct,
-        packHostPath(path.resolve(hostPath), path.posix.basename(dest), { uid, gid }),
-        dir,
-      );
+      // Stopped: the engine writes as root. No start may come between the path check and the write.
+      await this.serial(id, async () => {
+        const now = await this.load(id);
+        if (now.State.Running) {
+          await this.copyInExec(now, tmpfs, hostPath, dest, { uid, gid });
+          return;
+        }
+        const ct = this.docker.getContainer(now.Id);
+        await assertStoppedWriteAllowed(ct, dest, uid);
+        await mkdirP(ct, dir, uid, gid);
+        await putArchiveStream(
+          ct,
+          packHostPath(path.resolve(hostPath), path.posix.basename(dest), { uid, gid }),
+          dir,
+        );
+      });
     });
   }
 
@@ -2847,9 +2879,17 @@ export class DockerProvider implements SandboxProvider {
         await this.writeFileAsUser(c, p, data, mode & 0o777, { uid, gid });
         return;
       }
-      const ct = this.docker.getContainer(c.Id);
-      await assertStoppedWriteAllowed(ct, p, uid);
-      await putFile(ct, p, data, { mode: mode & 0o777, uid, gid });
+      // Stopped: the engine writes as root. No start may come between the path check and the write.
+      await this.serial(id, async () => {
+        const now = await this.load(id);
+        if (now.State.Running) {
+          await this.writeFileAsUser(now, p, data, mode & 0o777, { uid, gid });
+          return;
+        }
+        const ct = this.docker.getContainer(now.Id);
+        await assertStoppedWriteAllowed(ct, p, uid);
+        await putFile(ct, p, data, { mode: mode & 0o777, uid, gid });
+      });
     });
   }
 

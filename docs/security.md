@@ -826,7 +826,8 @@ Docker backend through the real manager and checks, among others:
   through them, however the path is spelled (`/proc/self/root/...`, a symlink the sandbox planted).
   Writes into `/proc`, `/sys`, `/dev` and `/usr/local/share/abox` (also when the path resolves into
   them) are refused outright. A stopped sandbox has no process to ask: there the directory chain is checked
-  statically (no symlinks, a directory the sandbox user may write) before the engine writes, and
+  statically (no symlinks, a directory the sandbox user may write) before the engine writes, and a
+  start of the same sandbox waits until that write is done (within one abox process), and
   reads (`sandbox_read_file`, `sandbox_list_dir`) resolve the path themselves (symlinks included) and
   require the sandbox user's search permission on every directory and read permission on the target,
   so `/etc/shadow`, a link to it, or a file in a root-only directory is refused after `sandbox_stop` as
