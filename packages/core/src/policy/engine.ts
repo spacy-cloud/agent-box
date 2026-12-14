@@ -394,8 +394,9 @@ function checkPrivateExceptions(entries: readonly string[] | undefined, f: Findi
   for (const e of entries ?? []) {
     const [ip, bits, ...rest] = String(e).split('/');
     const max = isIP(ip ?? '') === 6 ? 128 : 32;
-    const bitsOk = bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= max);
-    if (isIP(ip ?? '') === 0 || !bitsOk || rest.length > 0) {
+    // The same grammar as the proxy's parser: no leading zeros in the prefix, no IPv6 zone id.
+    const bitsOk = bits === undefined || (/^(0|[1-9]\d{0,2})$/.test(bits) && Number(bits) <= max);
+    if (isIP(ip ?? '') === 0 || (ip ?? '').includes('%') || !bitsOk || rest.length > 0) {
       f.deny(
         `private address exception "${String(e)}" is not a valid IP address or CIDR`,
         'Use an exact IP such as 192.168.1.20 or a CIDR such as 192.168.1.0/24.',
@@ -814,7 +815,7 @@ export function evaluateCreate(req: CreateRequest, deps: EngineDeps = {}): Creat
       invariant(f, {
         kind: 'private_address',
         reason: `exception(s) to the private-address block: ${privateExceptions.join(', ')}`,
-        risk: 'The sandbox can reach devices on your local network (router, home automation, internal services).',
+        risk: 'The sandbox can reach devices on your local network (router, home automation, internal services). A range that covers container networks (such as 172.16.0.0/12) also reaches the machine the sandbox runs on and services published on it.',
       });
     }
   }
@@ -1162,7 +1163,7 @@ export function evaluateAccessRequest(
         invariant(f, {
           kind: 'private_address',
           reason: `exception(s) to the private-address block: ${ex.join(', ')}`,
-          risk: 'The sandbox can reach devices on your local network (router, home automation, internal services).',
+          risk: 'The sandbox can reach devices on your local network (router, home automation, internal services). A range that covers container networks (such as 172.16.0.0/12) also reaches the machine the sandbox runs on and services published on it.',
         });
       }
       break;

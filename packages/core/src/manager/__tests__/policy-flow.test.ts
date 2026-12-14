@@ -763,6 +763,22 @@ describe('template tools', () => {
     expect(shown.capabilities?.isolation).toBe('container');
   });
 
+  it('a template without isolation is not "allowed" for a profile that needs more', async () => {
+    abox.close();
+    writeFileSync(
+      resolvePaths(env.env).policyFile,
+      testPolicy(env).replace('isolation: { min: none,', 'isolation: { min: container,'),
+    );
+    abox = await openAbox(env, { bare: true });
+    expect(
+      (await abox.listTemplates(A)).templates.find((t) => t.name === 'host-shell'),
+    ).toMatchObject({ isolation: 'none', allowed: false });
+    expect((await abox.showTemplate(A, 'host-shell')).allowed).toBe(false);
+    expect((await abox.showTemplate(A, 'fake-box')).allowed).toBe(true);
+    // A human is not bound to the profile minimums.
+    expect((await abox.showTemplate(HUMAN, 'host-shell')).allowed).toBe(true);
+  });
+
   it('validate reports positions, policy denials and backend gaps', async () => {
     const dir = join(env.project, '.sandbox');
     writeProjectTemplate(env, 'proj-bad', 'env:\n  API_TOKEN: x\nnetwork: { mode: wormhole }\n');
