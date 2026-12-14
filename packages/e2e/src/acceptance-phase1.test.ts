@@ -696,6 +696,35 @@ resources: { cpus: 1, memory: 256m, disk: 1g, ttl: 30m }
       expect((await sh(ctx, A, id, 'cat /workspace/f.txt')).stdout).toContain('v2');
     }, 120_000);
 
+    it('parallel snapshots under the same name leave no untagged image', async () => {
+      const c = await ctx.create(A, { template: 'alpine-min', workspace: { mode: 'empty' } });
+      const id = c.sandbox.id;
+      const untagged = (): string[] =>
+        execFileSync(
+          'docker',
+          [
+            'images',
+            '-a',
+            '--format',
+            '{{.ID}} {{.Repository}}:{{.Tag}}',
+            '--filter',
+            `label=abox.snapshot-of=${id}`,
+          ],
+          { encoding: 'utf8' },
+        )
+          .split('\n')
+          .filter((l) => l.includes('<none>'));
+      await sh(ctx, A, id, 'echo v1 > /workspace/f.txt');
+      await ctx.abox.snapshot(A, id, 'same');
+      for (let round = 0; round < 2; round++) {
+        await sh(ctx, A, id, `echo r${round} > /workspace/f.txt`);
+        await Promise.allSettled([1, 2, 3].map(() => ctx.abox.snapshot(A, id, 'same')));
+      }
+      expect(untagged()).toEqual([]);
+      await ctx.abox.restore(A, id, 'same');
+      expect((await sh(ctx, A, id, 'cat /workspace/f.txt')).stdout).toContain('r1');
+    }, 180_000);
+
     it('process backend: snapshot and restore work end to end', async () => {
       const sb = createdOf(
         await ctx.abox.createSandbox(HUMAN_YES, {

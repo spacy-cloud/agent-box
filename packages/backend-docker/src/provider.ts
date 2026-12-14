@@ -264,6 +264,8 @@ export class DockerProvider implements SandboxProvider {
   private readonly proxyAssets: ProxyAssets | undefined;
   private facts: EngineFacts | undefined;
   private readonly inflight = new Map<string, Promise<PreparedImage>>();
+  /** Snapshots of one sandbox run one after the other (see `snapshot`). */
+  private readonly snapshotQueue = new Map<string, Promise<unknown>>();
 
   constructor(host: HostConnection, opts: DockerProviderOptions = {}) {
     this.engine = opts.kind ?? 'docker';
@@ -2301,6 +2303,7 @@ export class DockerProvider implements SandboxProvider {
           if (l[LABEL.snapshotOf] !== id || !this.ownsInstance(l)) continue;
           for (const t of i.RepoTags ?? []) await this.docker.getImage(t).remove().catch(ignore);
         }
+        await this.removeUntaggedSnapshots(id);
       } catch (e) {
         ignore(e);
       }
@@ -3044,6 +3047,45 @@ export class DockerProvider implements SandboxProvider {
   // -------------------------------------------------------------------------
 
   async snapshot(id: SandboxId, name: string): Promise<string> {
+    // One after the other per sandbox: two commits under the same name would both read the same
+    // previous image, and the image of the first would be left without a tag.
+    const before = this.snapshotQueue.get(id) ?? Promise.resolve();
+    const run = before.then(
+      () => this.snapshotNow(id, name),
+      () => this.snapshotNow(id, name),
+    );
+    const tail = run.catch(() => undefined);
+    this.snapshotQueue.set(id, tail);
+    void tail.then(() => {
+      if (this.snapshotQueue.get(id) === tail) this.snapshotQueue.delete(id);
+    });
+    return run;
+  }
+
+  /**
+   * Removes snapshot images of sandbox `id` that lost their tag (a snapshot under the same name
+   * taken by another process at the same time), optionally only those older than `minAgeMs`, so
+   * that an image another process is committing right now is left alone. An image a container
+   * still uses cannot be removed and stays.
+   */
+  private async removeUntaggedSnapshots(id: SandboxId, minAgeMs = 0): Promise<void> {
+    const imgs = await this.docker.listImages({
+      all: true,
+      filters: { label: [`${LABEL.snapshotOf}=${id}`] },
+    });
+    const now = Date.now() / 1000;
+    for (const i of imgs) {
+      const tags = (i.RepoTags ?? []).filter((t) => t !== '<none>:<none>');
+      if (tags.length > 0 || !this.ownsInstance(i.Labels)) continue;
+      if (minAgeMs > 0 && now - (i.Created ?? now) < minAgeMs / 1000) continue;
+      await this.docker
+        .getImage(i.Id)
+        .remove()
+        .catch(() => undefined);
+    }
+  }
+
+  private async snapshotNow(id: SandboxId, name: string): Promise<string> {
     return this.guard(async () => {
       const c = await this.load(id);
       const { short } = this.parseId(id);
@@ -3083,6 +3125,8 @@ export class DockerProvider implements SandboxProvider {
             .remove()
             .catch(() => undefined);
       }
+      // left over from a snapshot under the same name that another process took at the same time
+      await this.removeUntaggedSnapshots(id, 10 * 60 * 1000).catch(() => undefined);
       return `${snapshotRepo(short)}:${name}`;
     });
   }
