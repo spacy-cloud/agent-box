@@ -13,7 +13,8 @@ release. Nothing has been released yet.
 - `abox agent claude` warns about the login a sandbox got: an API key passed as `CLAUDE_CODE_OAUTH_TOKEN` (or a
   token from `claude setup-token` passed as `ANTHROPIC_API_KEY`), a value of neither kind, a token cut off when
   pasted (shorter than 100 characters), and a keyring value that changed after the sandbox was created. abox records
-  only kind, length and a salted SHA-256 fingerprint at create (`effective.claudeAuth`), never the value, so a
+  only kind, length and, for a long token of a known kind, a salted SHA-256 fingerprint at create
+  (`effective.claudeAuth`), never the value, so a
   renewed token of the same length is noticed too; reading the keyring for the comparison can bring up its unlock
   dialog; the warnings appear at start, with
   `--check`, in `--json` (`warnings`), in the app's banner and in the `agent.start` audit entry.
@@ -545,6 +546,22 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 ### Security
 
+- The guard hook of the Claude Code plugin takes a command apart more like the shell does and refuses admin commands
+  it missed: after a `<<-` here-document, `$'...'`, `<<<`, `$[...]` or a `${...}` with quotes, in text a shell is given
+  to run (`bash -c`, `eval` anywhere in a line, `echo ... | sh`, `source /dev/stdin`), behind redirections and options
+  (`abox approvals 2>&1 approve`, `abox approvals --json approve`), and `--yes` for `extend`, `template`, `exec` and
+  `process`. Writing the policy file is recognised with redirections and options after the destination, through
+  patterns, `sed w`, downloads, `find -exec`, `git -C` and when the directory is removed or replaced. It also checks
+  the `Monitor` tool. It no longer refuses reading the file with a redirection or with `test`, `awk`, `jq`, ..., work in
+  another directory after a `cd`, and commit messages or PR bodies on a line that merely contains the name of a shell.
+- A workspace of mode `mount` protects programs in the project that a git alias without `!` starts
+  (`rebase --exec ./x`, `submodule foreach`, `bisect run`, `difftool -x`, `--exec-path`), and ones named by
+  `gc.recentObjectsHook`, an `ext::` remote, an attached option (`ssh -F./x`), `$PWD/...` or inside quotes. The review
+  of an export also reports a git repository directory whose `objects` or `refs` is a symbolic link.
+- Output of a sandbox is masked for the `inject: env` secrets it was created with, not only for the values in the
+  keyring now: after a token was renewed, a new abox process showed the old one, which the sandbox still has.
+- No fingerprint is stored for a login value that could be guessed from it (anything but a long Claude token).
+
 - `mount` workspaces: places in the work tree from which git on the host runs code according to the git
   configuration (the `core.hooksPath` directory, programs that config keys name by a path into the project such as
   `core.fsmonitor`, config files included from the project) are read-only like `.git`: their top-level entry in the
@@ -611,6 +628,8 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 ### Fixed
 
+- Taking a snapshot or deleting a sandbox no longer deletes untagged images that were built on one of its snapshots
+  (they inherit the labels), and deleting a sandbox without snapshots is fast again on an engine with many images.
 - `config.yaml` refused `secrets.<ref>.env`, the documented way to give a secret another environment variable (for
   example an API key as `ANTHROPIC_API_KEY` for the `claude-code` template); the injection code already supported it.
 - App: the whole window could be scrolled on long pages (noticed after the shortcuts dialog): the screen-reader
