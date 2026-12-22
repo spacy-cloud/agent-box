@@ -41,6 +41,7 @@ describe.skipIf(!dockerEnabled)('instance separation on one engine (real docker)
   const A = newProvider({ instanceId: idA });
   const B = newProvider({ instanceId: idB });
   const legacy = createDockerProvider(host, {
+    socketPath: TEST_SOCKET,
     stopTimeoutSec: 1,
     extraLabels: { [TEST_LABEL]: TEST_RUN },
   });

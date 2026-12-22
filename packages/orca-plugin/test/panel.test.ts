@@ -24,7 +24,14 @@ afterEach(() => {
   for (const d of open.splice(0)) d.window.close();
 });
 
-const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Lets the panel and the host exchange their messages. Many short waits, not one long one: jsdom
+ * delivers a message with a timer, and on a busy machine a single 30 ms timer can fire before a
+ * chain of short ones is through.
+ */
+const tick = async (rounds = 30): Promise<void> => {
+  for (let i = 0; i < rounds; i++) await new Promise((r) => setTimeout(r, 1));
+};
 
 /**
  * Loads the panel document and plays the host: answers every `orca-panel-action` request on the

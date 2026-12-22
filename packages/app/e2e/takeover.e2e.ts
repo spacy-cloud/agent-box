@@ -98,6 +98,9 @@ test.describe('with a container engine', () => {
       if (made.status !== 'created') throw new Error(`not created: ${made.status}`);
       id = made.sandbox.id;
 
+      await nav(page)
+        .getByRole('button', { name: /^Sandbox/ })
+        .click();
       // live usage in the table (the sandbox runs, the engine reports it)
       const row = page.locator('tr', { hasText: 'take-box' });
       await expect(row.getByTestId('usage')).toContainText('RAM', { timeout: 30_000 });
