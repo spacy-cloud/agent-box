@@ -551,11 +551,14 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
   to run (`bash -c`, `eval` anywhere in a line, `echo ... | sh`, `source /dev/stdin`), behind redirections and options
   (`abox approvals 2>&1 approve`, `abox approvals --json approve`), and `--yes` for `extend`, `template`, `exec` and
   `process`. Writing the policy file is recognised with redirections and options after the destination, through
-  patterns, `sed w`, downloads, `find -exec`, `git -C` and when the directory is removed or replaced. It also checks
+  patterns, `sed w`, downloads, `find -exec`, `git -C` and when the directory is removed or replaced, and also where a
+  variable, a loop, `xargs` or `$(realpath ...)` stands for the path. A shell behind another program
+  (`mise exec -- bash`), a group piped into one and a script the same command writes and starts count too. It also checks
   the `Monitor` tool. It no longer refuses reading the file with a redirection or with `test`, `awk`, `jq`, ..., work in
   another directory after a `cd`, and commit messages or PR bodies on a line that merely contains the name of a shell.
 - A workspace of mode `mount` protects programs in the project that a git alias without `!` starts
-  (`rebase --exec ./x`, `submodule foreach`, `bisect run`, `difftool -x`, `--exec-path`), and ones named by
+  (`rebase --exec ./x`, `submodule foreach`, `bisect run`, `difftool -x`, `--exec-path`), the template directory of
+  `init` and `clone`, and programs named by
   `gc.recentObjectsHook`, an `ext::` remote, an attached option (`ssh -F./x`), `$PWD/...` or inside quotes. The review
   of an export also reports a git repository directory whose `objects` or `refs` is a symbolic link.
 - Output of a sandbox is masked for the `inject: env` secrets it was created with, not only for the values in the
