@@ -48,7 +48,13 @@ import {
   removeCacheVolumes,
 } from './caches.js';
 import { renderDockerfile } from './dockerfile.js';
-import { envName, isSnapshotImageTag, parseSnapshotRef, snapshotLayerSize } from './snapshots.js';
+import {
+  envName,
+  isSnapshotImageTag,
+  parseSnapshotRef,
+  snapshotComment,
+  snapshotLayerSize,
+} from './snapshots.js';
 import {
   EXPIRY_STORAGE_RESOLUTION_MS,
   effectiveExpiresAt,
@@ -2335,12 +2341,15 @@ export class DockerProvider implements SandboxProvider {
         const imgs = await this.docker.listImages({
           filters: { reference: [`${snapshotRepo(short)}:*`] },
         });
+        let snapshots = 0;
         for (const i of imgs) {
           const l = i.Labels ?? {};
           if (l[LABEL.snapshotOf] !== id || !this.ownsInstance(l)) continue;
+          snapshots++;
           for (const t of i.RepoTags ?? []) await this.docker.getImage(t).remove().catch(ignore);
         }
-        await this.removeUntaggedSnapshots(id);
+        // Only a snapshot can have cost another one its tag; the search is slow on a big store.
+        if (snapshots > 0) await this.removeUntaggedSnapshots(id);
       } catch (e) {
         ignore(e);
       }
@@ -3105,14 +3114,17 @@ export class DockerProvider implements SandboxProvider {
    * that an image another process is committing right now is left alone. `replaced` names a
    * snapshot just taken: an untagged image under its name created in an earlier second lost the
    * tag to it and goes at once. An image a container still uses cannot be removed and stays.
+   *
+   * Images that a human built on a snapshot inherit its labels. What they do not inherit is the
+   * comment of the commit that made the snapshot, so only images with that comment are removed.
    */
   private async removeUntaggedSnapshots(
     id: SandboxId,
     minAgeMs = 0,
     replaced?: { name: string; created: number },
   ): Promise<void> {
+    // (without `all`: with it the engine looks at every layer of every image, seconds on a big store)
     const imgs = await this.docker.listImages({
-      all: true,
       filters: { label: [`${LABEL.snapshotOf}=${id}`] },
     });
     const now = Date.now() / 1000;
@@ -3125,6 +3137,8 @@ export class DockerProvider implements SandboxProvider {
         i.Labels?.[LABEL.snapshotName] === replaced.name &&
         created < replaced.created;
       if (!lostTag && minAgeMs > 0 && now - created < minAgeMs / 1000) continue;
+      const img = await this.imageInspect(i.Id);
+      if (img?.Comment !== snapshotComment(i.Labels?.[LABEL.snapshotName] ?? '')) continue;
       await this.docker
         .getImage(i.Id)
         .remove()
@@ -3153,7 +3167,7 @@ export class DockerProvider implements SandboxProvider {
       await this.docker.getContainer(c.Id).commit({
         repo: snapshotRepo(short),
         tag: name,
-        comment: `abox snapshot ${name}`,
+        comment: snapshotComment(name),
         pause: true,
         changes: [
           `LABEL ${LABEL.managed}=0`,

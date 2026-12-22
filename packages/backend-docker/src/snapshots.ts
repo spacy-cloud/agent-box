@@ -21,6 +21,12 @@ export function isSnapshotImageTag(tag: string): boolean {
   return /^abox-snap(-base)?\/[a-z0-9][a-z0-9_-]{0,47}:[a-z0-9][a-z0-9_.-]{0,63}$/.test(tag);
 }
 
+/**
+ * The comment of the commit that makes a snapshot. Unlike the labels, an image built on the
+ * snapshot does not inherit it.
+ */
+export const snapshotComment = (name: string): string => `abox snapshot ${name}`;
+
 /** `NAME=value` -> `NAME` (an entry without `=` is all name). */
 export function envName(entry: string): string {
   const i = entry.indexOf('=');
@@ -40,7 +46,7 @@ export interface HistoryEntry {
  */
 export function snapshotLayerSize(history: HistoryEntry[]): number | undefined {
   const e = history.find(
-    (h) => typeof h.Comment === 'string' && h.Comment.startsWith('abox snapshot '),
+    (h) => typeof h.Comment === 'string' && h.Comment.startsWith(snapshotComment('')),
   );
   return e && typeof e.Size === 'number' && e.Size >= 0 ? e.Size : undefined;
 }

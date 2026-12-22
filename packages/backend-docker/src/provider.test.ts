@@ -1881,6 +1881,31 @@ describe.skipIf(!dockerEnabled)('DockerProvider (real docker)', () => {
       expect((await provider.inspect(s.id)).state).toBe('running');
     }, 90_000);
 
+    it('leaves images alone that were built on a snapshot, tagged or not', async () => {
+      const s = await sb();
+      const snap = await provider.snapshot!(s.id, 'same');
+      // what `docker commit` of a container started from the snapshot makes: the labels of the
+      // snapshot are inherited, and it has no tag
+      const own = await raw.createContainer({ Image: snap, Cmd: ['true'] });
+      const { Id: derived } = (await own.commit({ comment: 'mine' })) as { Id: string };
+      await own.remove();
+      try {
+        const labels = (await raw.getImage(derived).inspect()).Config.Labels;
+        expect(labels['abox.snapshot-of']).toBe(s.id);
+        await new Promise((r) => setTimeout(r, 1100)); // `Created` has seconds
+        await run(s, 'echo x > /home/dev/x');
+        await provider.snapshot!(s.id, 'same');
+        await expect(raw.getImage(derived).inspect()).resolves.toBeTruthy();
+        await provider.remove(s.id);
+        await expect(raw.getImage(derived).inspect()).resolves.toBeTruthy();
+      } finally {
+        await raw
+          .getImage(derived)
+          .remove()
+          .catch(() => undefined);
+      }
+    }, 90_000);
+
     it('a snapshot the sandbox was restored from can be deleted; the sandbox keeps running', async () => {
       const s = await sb();
       await run(s, 'echo kept > /home/dev/f');
