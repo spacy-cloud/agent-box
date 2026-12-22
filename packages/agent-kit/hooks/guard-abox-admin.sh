@@ -132,7 +132,7 @@ shell_commands() {
       Q[++qn] = t; QG[qn] = gen + 1
       printf "\005+%d\n", qn
     }
-    function isshell(c) { return c ~ /^(sh|bash|dash|zsh|ksh|ash|mksh|busybox|fish|su|rbash|at|batch|[$][{]?(shell|bash)[}]?)$/ }
+    function isshell(c) { return c ~ /^(sh|bash|dash|zsh|ksh|ash|mksh|busybox|fish|su|rbash|at|batch|[$]0|[$][{]?(shell|bash)(:.*)?)[}]?$/ }
     # the shell that the command A[k..n] starts, itself or through another program (mise exec --
     # bash, find -exec sh); 0 if none
     function shellat(k, n,    j, c) {
@@ -161,7 +161,7 @@ shell_commands() {
         if (w ~ /^([-+][A-Za-z]*[oO]|--rcfile|--init-file)$/) { i++; continue }
         if (w ~ /^[-+]/) continue
         # one that this very command writes: what it writes is commands
-        return (w in W) ? "w" : "f"
+        return (file(w) in W) ? "w" : "f"
       }
       return "s"
     }
@@ -181,7 +181,7 @@ shell_commands() {
     function bareshell(k, n, c,    j, w) {
       if (!k) {
         w = 0
-        for (j = 1; j <= n; j++) { if (tolower(base(A[j])) ~ /^(sudo|doas)$/) w = 1; else if (w && A[j] ~ /^(-[A-Za-z]*[si]|--(shell|login))$/) return 1 }
+        for (j = 1; j <= n; j++) { if (tolower(base(A[j])) ~ /^(sudo|doas)$/) w = 1; else if (w && A[j] ~ /^(-[A-Za-z]*[si][A-Za-z]*|--(shell|login))$/) return 1 }
         return 0
       }
       if (c != "ssh") return 0
@@ -191,6 +191,19 @@ shell_commands() {
         else if (A[j] !~ /^-/) w++
       }
       return w == 1
+    }
+    # the name of a script, without what stands for the current directory
+    function file(w) { while (sub(/^([$][{]?PWD[}]?|_|[.])\/+/, "", w)); return w }
+    # the command writes to (or, in a group, ends writing to) the file w
+    function written(w, out, c,    j) {
+      w = file(w); W[w] = W[w] (out == "" ? "" : "\n" out)
+      for (j = hfrom + 1; j <= hn; j++) HT[j] = w
+      if (c ~ /^([}]|done|fi|esac)$/ || c == "") WA[w] = 1
+    }
+    # the script w runs: what was written to it, also in here-documents still to come
+    function ran(w,    j) {
+      w = file(w); enq(W[w]); WR[w] = 1
+      if (w in WA) saidall()
     }
     function saidall(    i) { for (i = 1; i <= nsaid; i++) enq(SAID[i]); nsaid = 0 }
     # the simple command in cur ends, at the separator sep
@@ -209,10 +222,12 @@ shell_commands() {
         if (w == "\004>" || w == "\004<") {
           if (i == m) break
           t = T[++i]; gsub(/[\006\007]/, "_", t)
+          if (w == "\004<" && (file(t) in W)) hs = hs W[file(t)] "\n"
           R[++nr] = w " " t; continue
         }
         A[++na] = w
       }
+      if (nr > 200) { deep = 1; return }
       k = cmdat(1, na); c = k ? tolower(base(A[k])) : ""
       # what echo writes
       out = ""
@@ -237,12 +252,29 @@ shell_commands() {
         }
         if (kind == "s") reads = 1
       }
-      if (kind == "w" || (k && (A[k] in W)) || ((c == "source" || c == ".") && (A[k + 1] in W))) { shline = 1; saidall() }
-      for (i = 1; i <= nr; i++) if (R[i] ~ /^\004>/) { t = substr(R[i], 4); W[t] = 1; W["./" t] = 1 }
-      if (c == "tee") for (i = k + 1; i <= na; i++) if (A[i] !~ /^-/) { W[A[i]] = 1; W["./" A[i]] = 1 }
+      if (kind == "w") { for (i = j + 1; i <= na && !(file(A[i]) in W); i++); if (i <= na) ran(A[i]) }
+      else if (k && (file(A[k]) in W)) ran(A[k])
+      else if ((c == "source" || c == ".") && (file(A[k + 1]) in W)) ran(A[k + 1])
+      for (i = 1; i <= nr; i++) if (R[i] ~ /^\004>/) written(substr(R[i], 4), out, c)
+      if (c == "tee") for (i = k + 1; i <= na; i++) if (A[i] !~ /^-/) written(A[i], piped, c)
+      hfrom = hn
+      # cat script | sh
+      if (c == "cat") for (i = k + 1; i <= na; i++) if (file(A[i]) in W) out = out W[file(A[i])] "\n"
       if (k && (c == "-c" || c == "trap")) { for (i = k + 1; i < na && A[i] == "--"; i++); enq(dec(A[i])) }
+      # sudo -s -- "command"; alias x="command"
+      if (k > 1 && A[k] ~ /\006/) enq(dec(A[k]))
+      if (c == "alias") for (i = k + 1; i <= na; i++) if (match(A[i], /^[^=]+=/)) enq(dec(substr(A[i], RLENGTH + 1)))
+      # ssh joins its arguments: the shell there reads them again
+      if (c == "ssh") {
+        t = ""; m = 0
+        for (i = k + 1; i <= na; i++) {
+          if (!m && A[i] ~ /^-[A-Za-z]*[bcDEeFIiJLlmOopQRSWw]$/) i++
+          else if (m || A[i] !~ /^-/) { if (m++) t = t dec(A[i]) " " }
+        }
+        if (t ~ /[ \t].*[ \t]/) enq(t)
+      }
       if (c == "script") { for (i = k + 1; i < na; i++) if (A[i] ~ /^(-[A-Za-z]*c|--command)$/) { enq(dec(A[i + 1])); break } }
-      if (c ~ /^(ssh|watch|tmux|screen|parallel|entr)$/) { for (i = k + 1; i <= na; i++) if (i != carg && A[i] ~ /[\006\007]/) enq(dec(A[i])) }
+      if (c ~ /^(watch|tmux|screen|parallel|entr)$/) { for (i = k + 1; i <= na; i++) if (i != carg && A[i] ~ /[\006\007]/) enq(dec(A[i])) }
       carg = 0
       if (reads) {
         shline = 1; anysh = 1
@@ -266,7 +298,7 @@ shell_commands() {
       tosh = 0
       # $(which abox) approvals ..., "$ABOX" approvals ...
       if (k && (c == "_" || c ~ /^[$][{]?abox/) && A[k + 1] ~ /^(-.*|approvals|policy|network|token|secret|host|create|run|agent|apply|setup|extend|template|exec|process)$/) A[k] = "abox"
-      printf "\005%d%s", lev, (last == "|" ? "|" : "")
+      printf "\005%d%s%s", lev, (last == "|" ? "|" : ""), (last == "|" || sep == "|" || sep == "&" ? "&" : "")
       for (i = 1; i <= na; i++) {
         w = A[i]
         if (w ~ /[\006\007]/) {
@@ -287,18 +319,18 @@ shell_commands() {
       return p
     }
     # a command substitution or arithmetic starting at p; returns the position after it
-    function subst(p, endch,    saved, sline, slast, spiped, slev, sctx, shb, sgp, stosh) {
+    function subst(p, endch,    saved, sline, slast, spiped, slev, sctx, shb, sgp, stosh, shf) {
       if (++sd > 32) { deep = 1; return n + 1 }
       saved = cur; sline = shline; slast = last; spiped = piped; slev = lev; sctx = ctx; sgp = gpipe; stosh = tosh
       # the here-documents of the line around it start after that line
-      shb = hb; hb = hn
+      shb = hb; hb = hn; shf = hfrom; hfrom = hn
       # what a shell or eval gets as an argument is commands: bash -c "$(cat <<EOF ...)"
       if (!ctx && runs(substr(saved, 1, 1000))) ctx = 1
       cur = ""; shline = 0; last = ""; piped = ""; gpipe = 0; tosh = 0; lev++
       p = scan(p, endch)
       cut("")
       if (hn > hb) { open = 1; hn = hb }
-      hb = shb; cur = saved
+      hb = shb; hfrom = shf; cur = saved
       shline = sline; last = slast; piped = spiped; lev = slev; ctx = sctx; gpipe = sgp; tosh = stosh
       printf "\005%d\n", lev
       sd--
@@ -307,6 +339,10 @@ shell_commands() {
     # `...` starting at p (after the backquote): one level of backslashes goes, then it is a command
     function backquoted(p,    q, t) {
       q = p
+      # nothing in it that is read twice: like $(...)
+      while (p <= n && !index("`\\\047\"$", substr(s, p, 1))) p++
+      if (substr(s, p, 1) == "`") return subst(q, "`")
+      p = q
       while (p <= n) {
         c0 = substr(s, p, 1)
         if (c0 == "\\") { p += 2; continue }
@@ -419,13 +455,15 @@ shell_commands() {
           if (sh || hsh[k]) enq(cmp)
           else {
             SAID[++nsaid] = cmp
+            if (k in HT) { if (HT[k] in WR) enq(cmp); W[HT[k]] = W[HT[k]] "\n" cmp }
             # cat <<EOF |, with the next command after the text
             if (last == "|") piped = piped "\n" cmp
           }
         }
         if (ends) p = e + 1
+        delete HT[k]
       }
-      hn = lo; hb = lo
+      hn = lo; hb = lo; hfrom = lo
       return p
     }
     # a here-document operator at p; returns the position after its delimiter
@@ -483,7 +521,7 @@ shell_commands() {
     # commands from p until endch (")", "))" or "]"; "" for the whole text)
     # is a pattern of a case (from in or ;; to its parenthesis) expected here?
     function pattern(cb, depth) {
-      if (cur ~ /^[ \t]*((then|else|do|time|!|[{])[ \t]+)*case[ \t].*[ \t]in([ \t]|$)/ && !(ct > cb && CD[ct] == depth && CA[ct])) { CD[++ct] = depth; CA[ct] = 1; return 1 }
+      if (cur ~ /^[ \t]*((if|elif|while|until|then|else|do|time|coproc|!|[{])[ \t]+)*case[ \t].*[ \t]in([ \t]|$)/ && !(ct > cb && CD[ct] == depth && CA[ct])) { CD[++ct] = depth; CA[ct] = 1; return 1 }
       return ct > cb && CD[ct] == depth && CA[ct]
     }
     function scan(p, endch,    c, d, depth, e, t, q, atword, arith, cb) {
@@ -516,6 +554,7 @@ shell_commands() {
         if (endch == ")" && c == ")" && depth == 0) { cut(")"); ct = cb; return p + 1 }
         if (endch == "))" && c == ")" && depth == 0 && substr(s, p + 1, 1) == ")") { cut(")"); return p + 2 }
         if (endch == "]" && c == "]") { cut(")"); return p + 1 }
+        if (endch == "`" && c == "`") { cut(")"); ct = cb; return p + 1 }
         if (c == "\\") {
           d = substr(s, p + 1, 1); p += 2
           if (d != "\n") { cur = cur enc(d); atword = 0 }
@@ -567,7 +606,7 @@ shell_commands() {
     }
     function whole(t, l) {
       s = t; n = length(s); cur = ""; hn = 0; hb = 0; sd = 0; lev = l; shline = 0; last = ""; piped = ""; ctx = 0
-      ct = 0; anysh = 0; nsaid = 0; gpipe = 0; tosh = 0; split("", W)
+      ct = 0; anysh = 0; nsaid = 0; gpipe = 0; tosh = 0; hfrom = 0
       scan(1, "")
       if (hn > 0) open = 1
       cut("")
@@ -686,10 +725,11 @@ refused() {
     }
     # a relative path, from the directory a cd went to; "" when that is of no interest
     function full(w) {
-      if (!rel || w == "" || w ~ /^[\/~$_-]/) return ""
+      if (!rel || w == "" || w ~ /^[\/~$_-]/ || w !~ /policy|abox|config|[*?{[]|^\.|\.\./) return ""
       return norm(tolower(cwd) "/" w)
     }
-    function setcwd(w) { cwd = length(w) > 1000 ? "" : w; rel = tolower(w) ~ /config|abox_home/ }
+    function setcwd(w) { cwd = length(w) > 500 ? "" : w; rel = tolower(cwd) ~ /config|abox_home/; setv("PWD", rel ? cwd : "") }
+    function change(w) { old = cwd; setcwd(w); setv("OLDPWD", old) }
     # may this pattern stand for policy.yaml? What is before and after the special characters tells.
     function hits(w,    a, z) {
       a = w; sub(/[*?{[].*$/, "", a)
@@ -719,11 +759,19 @@ refused() {
       return w ~ cfgre || (f != "" && f ~ cfgre)
     }
     # --- names that stand for a path: variables, what a command writes ---
-    function setv(name, v,    l) {
-      l = tolower(v)
-      if ((index(l, "abox") || index(l, "config")) && length(v) < 4096) { V[name] = v; vn = 1 } else delete V[name]
+    function known(v) { v = tolower(v); return length(v) < 500 && (index(v, "abox") || index(v, "config") || index(v, "policy")) }
+    function setv(name, v) { if (known(v)) { V[name] = v; if (name != "_") vn = 1 } else delete V[name] }
+    # ${name...}: what is left of the value v
+    function modified(v, m,    t) {
+      if (m == "##*/") return base(v)
+      if (m == "%/*") { sub(/\/[^\/]*$/, "", v); return v }
+      if (substr(m, 1, 1) == "%") {
+        t = m; sub(/^%%?/, "", t)
+        if (t != "" && length(t) < length(v) && substr(v, length(v) - length(t) + 1) == t) return substr(v, 1, length(v) - length(t))
+      }
+      return v
     }
-    function expand(w,    o, br, name, j, changed) {
+    function expand(w,    o, br, name, j, changed, v) {
       if (length(w) > 4096) return w
       if (w == "!$") w = "$_"
       o = ""
@@ -731,9 +779,11 @@ refused() {
         br = substr(w, RSTART + 1, 1) == "{"
         name = substr(w, RSTART + 1 + br, RLENGTH - 1 - br)
         if (name in V) {
-          o = o substr(w, 1, RSTART - 1) V[name]
+          o = o substr(w, 1, RSTART - 1); v = V[name]
           w = substr(w, RSTART + RLENGTH); changed = 1
-          if (br) { j = index(w, "}"); w = j ? substr(w, j + 1) : "" }
+          if (br) { j = index(w, "}"); if (!j) j = length(w) + 1; v = modified(v, substr(w, 1, j - 1)); w = substr(w, j + 1) }
+          # /tmp/backup/$f: a path below that directory
+          o = o ((o ~ /\/$/ && v ~ /^[\/~$]/) ? base(v) : v)
         } else { o = o substr(w, 1, RSTART + RLENGTH - 1); w = substr(w, RSTART + RLENGTH) }
       }
       return changed ? norm(o w) : o w
@@ -752,7 +802,9 @@ refused() {
         if (d == "" || (pat != "" && !hits(pat))) return ""
         if (!isp(d)) d = d "/policy.yaml"
       }
-      if (c == "ls" && d != "" && !isp(d)) d = d "/policy.yaml"
+      # (ls prints only the names in a directory)
+      if (c == "ls" && d == "") { for (j = i; j <= n && A[j] ~ /^-/; j++); if (j > n && isdir(cwd)) d = cwd }
+      if (c == "ls" && d != "" && !isp(d)) d = "policy.yaml"
       if (c == "dirname") sub(/\/[^\/]*$/, "", d)
       return d
     }
@@ -813,7 +865,9 @@ refused() {
         into = isdir(cwd); sub1 = ""
         for (j = k + 1; j <= n; j++) {
           if (A[j] == "-C") { into = isdir(A[++j]); continue }
-          if (A[j] == "-c" || A[j] ~ /^--(git-dir|work-tree|namespace)$/) { j++; continue }
+          if (A[j] ~ /^--(git-dir|work-tree)$/) { if (isdir(A[++j])) into = 1; continue }
+          if (A[j] ~ /^--work-tree=/ && isdir(val(A[j]))) into = 1
+          if (A[j] == "-c" || A[j] == "--namespace") { j++; continue }
           if (A[j] ~ /^-/) continue
           sub1 = A[j]; break
         }
@@ -837,6 +891,7 @@ refused() {
         for (j = k + 1; j <= n && A[j] ~ /^-/; j++);
         if (A[j] == "policy") { for (j++; j <= n && A[j] ~ /^-/; j++); if (A[j] ~ /^(show|validate)$/) return 0 }
       }
+      if (c == "dd") { for (j = k + 1; j <= n; j++) if (A[j] ~ /^of=/ && isp(substr(A[j], 4))) return 1; return 0 }
       if (!anyp(k + 1, n)) return 0
       if (c ~ /^(cat|less|more|head|tail|grep|egrep|fgrep|rg|ag|diff|cmp|comm|wc|bat|batcat|file|stat|ls|eza|exa|tree|du|sha1sum|sha224sum|sha256sum|sha384sum|sha512sum|shasum|md5sum|md5|b2sum|cksum|od|hexdump|strings|open|xdg-open|code|test|\[|\[\[|jq|nl|tac|realpath|readlink|echo|printf|basename|dirname|for|case|cut|tr|column|yamllint|export|local|declare|typeset|readonly|return)$/) return 0
       if (c == "sort") { for (j = k + 1; j <= n; j++) if (A[j] ~ /^(-[A-Za-z]*o|--output)/) return 1; return 0 }
@@ -846,7 +901,6 @@ refused() {
         for (j = k + 1; j <= n; j++) { if (A[j] ~ /^-(c|cols|g|l|len|s|seek|o|n|R)$/) j++; else if (A[j] !~ /^-/) { nops++; w = A[j] } }
         return nops > 1 && isp(w)
       }
-      if (c == "dd") { for (j = k + 1; j <= n; j++) if (A[j] ~ /^of=/ && isp(A[j])) return 1; return 0 }
       if (c ~ /^(g?sed|yq|perl|ruby|[gmn]?awk)$/) {
         for (j = k + 1; j <= n; j++) {
           w = A[j]
@@ -870,7 +924,7 @@ refused() {
       home = "abox_home(:[^}[:space:]]*)?[}]?"
       dir = "(\\.config/abox|xdg_config_home[^[:space:]]*/abox)"
       # (all of ABOX_HOME is not the directory of the policy: tests make and remove their own)
-      dirre = "(" dir "(/config)?([{*?[][^/]*)?|" home "/config)/?$"
+      dirre = "(" dir "(/config)?([{*?[][^/]*)?|" home "/config)/?$|\\.config/[{][^/]*abox[^/]*$"
       filere = "(" dir "|" home ")/(config/)?policy\\.ya?ml$"
       globre = "(" dir "/(config/)?|" home "/config/)[^/]*[*?{[][^/]*$"
       cfgre = "(^|/)(\\.config|[$][{]?xdg_config_home[^/]*)/?$"
@@ -886,13 +940,13 @@ refused() {
     function human(group, verbs, t,    v, i) { what[group] = t; split(verbs, v, " "); for (i in v) verb[group " " v[i]] = 1 }
     function found(t) { print t; exit }
     {
-      f = 1; lev = 0; pipe = 0
+      f = 1; lev = 0; pipe = 0; apart = 0
       if ($1 ~ /^\005/) {
         # a text that a shell runs starts in the directory where it was found
         w = substr($1, 2, 1)
         if (w == "+") { SN[substr($1, 3)] = cwd; next }
         if (w == "=") { setcwd(SN[substr($1, 3)]); at = 50; next }
-        lev = substr($1, 2) + 0; f = 2; pipe = substr($1, length($1)) == "|"
+        lev = substr($1, 2) + 0; f = 2; pipe = index($1, "|"); apart = index($1, "&")
         # a cd ends with the subshell it is in
         if (lev > at) for (; at < lev; at++) SV[at] = cwd
         else if (lev < at) { at = lev; setcwd(SV[lev]) }
@@ -901,13 +955,13 @@ refused() {
       if (!pipe) delete NM[lev]
       # nothing here to look at: the common case
       low = tolower($0)
-      if (!rel && !index(low, "abox") && !index(low, "cd") && !index(low, "pushd") && !index(low, "popd") && !index(low, "config") && !(vn && (index(low, "$"))) && !((lev + 1) in NM) && !(lev in NM)) { delete V["_"]; next }
+      if (!rel && !vn && !index(low, "abox") && !index(low, "cd") && !index(low, "pushd") && !index(low, "popd") && !index(low, "config") && !index(low, "policy") && !index(low, "yes") && !((lev + 1) in NM) && !(lev in NM) && !(("_" in V) && low ~ /[$][{]?_|!/)) { delete YS[lev]; delete V["_"]; next }
       na = 0; nr = 0
       for (i = f; i <= NF; i++) {
         if ($i == "\004<") { i++; continue }
         w = $i
         if (w == "\004>") w = $(++i)
-        if (vn && index(w, "$")) w = expand(w)
+        if (index(w, "$") && (vn || ("_" in V))) w = expand(w)
         # $(realpath ...)
         if (((lev + 1) in NM) && w ~ /^([A-Za-z_][A-Za-z0-9_]*=)?_(\/|$)/) { j = index(w, "=") ; if (substr(w, 1, j + 1) ~ /=_$|^_$/) w = substr(w, 1, j) NM[lev + 1] substr(w, j + 2) }
         if ($(i - 1) == "\004>" && i > f) R[++nr] = w; else A[++na] = w
@@ -918,14 +972,18 @@ refused() {
       # --- names for later ---
       decl = c ~ /^(export|local|declare|typeset|readonly)$/
       for (i = 1; i <= na && (decl || !k || i < k); i++)
-        if (match(A[i], /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) { w = substr(A[i], 1, RLENGTH - 1); sub(/[+]$/, "", w); setv(w, substr(A[i], RLENGTH + 1)) }
+        if (match(A[i], /^[A-Za-z_][A-Za-z0-9_]*[+]?=/)) {
+          w = substr(A[i], 1, RLENGTH - 1); v = substr(A[i], RLENGTH + 1); sub(/[+]$/, "", w)
+          # (for one command only: the value before stays)
+          if (decl || !k || known(v)) setv(w, v)
+        }
       if (c == "for" || c == "select") {
         w = ""
-        for (i = k + 3; i <= na; i++) if (isp(A[i]) || (w == "" && tolower(A[i]) ~ /abox|config/)) w = A[i]
+        for (i = k + 3; i <= na; i++) if (isp(A[i]) || (w == "" && known(A[i]))) w = A[i]
         setv(A[k + 1], w)
       }
+      if (c == "read") for (i = k + 1; i <= na; i++) if (A[i] !~ /^-/) setv(A[i], (lev in NM) ? NM[lev] : "")
       if (lev in NM) {
-        if (c == "read") for (i = k + 1; i <= na; i++) if (A[i] !~ /^-/) setv(A[i], NM[lev])
         for (i = 1; i < k; i++) if (A[i] ~ /^(.*\/)?xargs$/) {
           w = 0
           for (j = k + 1; j <= na; j++) if (index(A[j], "{}")) { sub(/[{][}]/, NM[lev], A[j]); w = 1 }
@@ -933,11 +991,12 @@ refused() {
           break
         }
       }
-      if (c ~ /^(echo|printf|ls|realpath|readlink|dirname|find|fd)$/) { w = names(c, k + 1, na); if (w != "") NM[lev] = w }
+      if (c ~ /^(echo|printf|ls|realpath|readlink|dirname|find|fd)$/) { w = names(c, k + 1, na); if (w != "") { NM[lev] = w; if (c == "printf" && A[k + 1] == "-v") setv(A[k + 2], w) } }
+      if (c == "pwd" && rel) NM[lev] = cwd
       if (na) setv("_", A[na])
 
       # --- the admin commands: abox anywhere (npx abox, xargs abox, sudo -u joe abox) ---
-      seen = 0; opts = 0; group = ""; sub1 = ""; xargs = 0
+      seen = 0; opts = 0; group = ""; sub1 = ""; xargs = 0; yesopt = 0
       # (for these it is text or a directory)
       text = c ~ /^(echo|printf|e?grep|fgrep|rg|ag|ack|find|fd|fdfind|ls|eza|tree|du|cat|tar|zip|sed|awk|cp|mv|mkdir|rsync)$/
       for (i = 1; i <= na; i++) {
@@ -954,13 +1013,17 @@ refused() {
         # what follows -- is the command for the sandbox, not an option of abox
         if (w == "--") { opts = 0; continue }
         if (substr(w, 1, 1) == "-") {
-          if (opts && sub1 != "" && w ~ /^(--yes|-[a-z]*y[a-z]*)$/) found("confirming the risks or changes with --yes")
+          if (opts && w ~ /^(--yes|-[a-z]*y[a-z]*)$/) yesopt = 1
           continue
         }
         if (group != "" && (group " " w) in verb) found(what[group])
         group = (w in what) ? w : ""
         if (w in yes) sub1 = w
       }
+      # yes | abox create ...
+      if (c == "abox" && pipe && (lev in YS)) yesopt = 1
+      if (sub1 != "" && yesopt) found("confirming the risks or changes with --yes")
+      if (c == "yes") YS[lev] = 1; else delete YS[lev]
       if (xargs && c == "abox" && (k == na || group != "")) found("running abox with arguments the guard cannot see")
 
       # --- writing the policy file ---
@@ -969,17 +1032,19 @@ refused() {
       # directory is refused too: through it the file has another name. So is a copy, move,
       # install, download or extraction into the directory itself, by name or as `.` after a `cd`.
       for (i = 1; i <= nr; i++) if (isp(R[i])) found("changing the abox policy file")
-      if (c == "popd") { w = cwd; setcwd(ps ? PS[ps--] : ""); old = w; next }
+      # (one in a pipeline or in the background does not move the shell)
+      if (c == "popd") { if (!apart) change(ps ? PS[ps--] : ""); next }
       if (c == "cd" || c == "pushd") {
+        if (apart) next
         for (k++; k <= na && A[k] ~ /^-./; k++);
         w = k <= na ? A[k] : "~"
+        if (c == "pushd" && k > na && ps) { w = PS[ps]; PS[ps] = cwd; change(w); next }
         if (c == "pushd") PS[++ps] = cwd
-        if (w == "-") { w = old; old = cwd; setcwd(w); next }
+        if (w == "-" || w ~ /^[$][{]?OLDPWD[}]?$/) { change(old); next }
         if (match(w, /^[$]([{]PWD[}]|PWD)/)) w = "." substr(w, RLENGTH + 1)
         # unknown: may be where it was
         if (w ~ /^(_|[$])/ && !(tolower(w) ~ /^[$][{]?(home|abox_home|xdg_config_home)/)) next
-        old = cwd
-        setcwd((w ~ /^[\/~$]/ || cwd == "") ? w : norm(cwd "/" w))
+        change((w ~ /^[\/~$]/ || cwd == "") ? w : norm(cwd "/" w))
         next
       }
       if (writes(1, na)) found("changing the abox policy file")

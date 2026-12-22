@@ -466,6 +466,7 @@ describe('agent-kit plugin', () => {
       ['redirections', `echo ${'>a'.repeat(8000)}`],
       ['subshells', '(a)'.repeat(5000)],
       ['a variable that doubles', `P=~/.config/abox;${'P=$P$P;'.repeat(2000)}`],
+      ['uses of a long path', `P=/${'a'.repeat(450)}/abox;${'echo $P;'.repeat(1500)}`],
       ['directories', 'cd ~/.config/abox;cd a;'.repeat(800)],
     ])('takes no long time for many %s', (_what, command) => {
       const started = Date.now();
