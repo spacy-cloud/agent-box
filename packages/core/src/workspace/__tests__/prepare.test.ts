@@ -336,6 +336,54 @@ describe('prepareWorkspace', () => {
       });
 
       it.each([
+        ['alias.a', 'rebase --exec ./tools/x.sh origin/main'],
+        ['alias.a', 'rebase -x "./tools/x.sh --all" origin/main'],
+        ['alias.a', 'submodule foreach ./tools/x.sh'],
+        ['alias.a', 'bisect run tools/x.sh'],
+        ['alias.a', 'difftool -x ./tools/x.sh'],
+        ['alias.a', 'fetch --upload-pack=./tools/x.sh'],
+        ['alias.a', '--exec-path=./tools status'],
+        ['alias.a', '-p -c core.fsmonitor=./tools/x.sh status'],
+        ['gc.recentObjectsHook', './tools/x.sh'],
+        ['remote.o.url', 'ext::./tools/x.sh'],
+        ['core.sshCommand', 'ssh -F./tools/x.sh'],
+        ['core.fsmonitor', '"$PWD/tools/x.sh"'],
+        ['core.pager', "sh -c './tools/x.sh | less'"],
+      ])('protects the program in %s = %s', async (key, value) => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'tools/x.sh'), '#!/bin/sh\n');
+        git(src, 'config', key, value);
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(['.git', 'tools']);
+        expect(r.warnings.join('\n')).not.toMatch(/--all|less/);
+      });
+
+      it('branches and paths in the arguments of an alias are no programs', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'docs/x.md'), 'x\n');
+        git(src, 'config', 'alias.a', 'rebase -i origin/main');
+        git(src, 'config', 'alias.b', 'merge --no-ff feature/x');
+        git(src, 'config', 'alias.c', 'log -p -- docs/x.md');
+        git(src, 'config', 'alias.d', 'push origin HEAD:refs/heads/x');
+        git(src, 'config', 'alias.e', 'lg origin/main');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toEqual(['.git']);
+        expect(r.warnings.join('\n')).not.toContain('alias.');
+      });
+
+      it('a config file that includes itself several times is read once', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'team.gitconfig'), '[include]\n\tpath = team.gitconfig\n'.repeat(3));
+        await write(
+          join(src, '.git/config'),
+          `${await readFile(join(src, '.git/config'), 'utf8')}[include]\n\tpath = ../team.gitconfig\n`,
+        );
+        const started = Date.now();
+        await mountOf(src, sandboxDir).catch(() => undefined); // git itself refuses the config
+        expect(Date.now() - started).toBeLessThan(5000);
+      });
+
+      it.each([
         ['tar.tgz2.command', './tools/c.sh'],
         ['imap.tunnel', './tools/c.sh'],
         ['lfs.customtransfer.t.path', 'tools/c.sh'],
