@@ -121,17 +121,13 @@ describe('dist/bin.js', () => {
   }, 60_000);
 
   it('exits 130 when an exec is interrupted', async () => {
-    const { child, res, exited } = spawnBin(t, [
-      'exec',
-      id,
-      '--',
-      'sh',
-      '-c',
-      'echo ready; sleep 30',
-    ]);
+    // the process backend does not isolate: the command says on the host that it runs
+    const running = join(t.aboxHome, 'exec-runs');
+    const script = `touch '${running}'; sleep 30`;
+    const { child, exited } = spawnBin(t, ['exec', id, '--', 'sh', '-c', script]);
     const until = Date.now() + 15_000;
-    while (!res.stdout.includes('ready') && Date.now() < until) await sleep(100);
-    expect(res.stdout).toContain('ready');
+    while (!existsSync(running) && Date.now() < until) await sleep(100);
+    expect(existsSync(running)).toBe(true);
     child.kill('SIGINT');
     const code = await exited;
     expect([130, 1, 5]).toContain(code);
