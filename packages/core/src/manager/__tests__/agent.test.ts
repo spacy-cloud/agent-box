@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { parseConfig } from '../../config/config.js';
 import type { Abox } from '../abox.js';
 import { A, EMPTY_WS, HUMAN, HUMAN_YES, created, fakeOf, makeEnv, openAbox } from './harness.js';
 import type { OpenOpts, TestEnv } from './harness.js';
+
+/** As long as a token from `claude setup-token` (108 characters). */
+const TOKEN = `sk-ant-oat01-${'t'.repeat(95)}`;
 
 let env: TestEnv;
 let abox: Abox | undefined;
@@ -9,10 +13,12 @@ let abox: Abox | undefined;
 /** What the Docker backend reports for a sandbox created with the default hardening. */
 const HARDENED = { privileged: false, capAdd: [], devices: [], user: '1000:1000', mounts: [] };
 
-async function setup(o: OpenOpts & { effective?: Record<string, unknown> } = {}): Promise<Abox> {
+async function setup(
+  o: OpenOpts & { effective?: Record<string, unknown>; token?: string } = {},
+): Promise<Abox> {
   env = makeEnv();
-  await env.secrets.set!('claude-code-oauth-token', 'sk-ant-oat01-test-token-value');
-  const { effective, ...rest } = o;
+  await env.secrets.set!('claude-code-oauth-token', o.token ?? TOKEN);
+  const { effective, token: _token, ...rest } = o;
   abox = await openAbox(env, {
     fake: { capabilities: { tty: true }, effective: effective ?? HARDENED },
     ...rest,
@@ -76,9 +82,7 @@ describe('startAgent (Claude Code inside a sandbox)', () => {
     // the terminal itself is audited as usual, the token never appears
     const attach = await audited(a, 'sandbox.attach');
     expect(attach).toHaveLength(1);
-    expect(JSON.stringify(await a.queryAudit(HUMAN, { limit: 200 }))).not.toContain(
-      'sk-ant-oat01-test-token-value',
-    );
+    expect(JSON.stringify(await a.queryAudit(HUMAN, { limit: 200 }))).not.toContain(TOKEN);
     fake.ttyExits.at(-1)!(0);
     await expect(s.wait()).resolves.toBe(0);
   });
@@ -246,7 +250,7 @@ describe('startAgent (Claude Code inside a sandbox)', () => {
 
   it('audits a start whose terminal does not open as an error, not as started', async () => {
     env = makeEnv();
-    await env.secrets.set!('claude-code-oauth-token', 'sk-ant-oat01-test-token-value');
+    await env.secrets.set!('claude-code-oauth-token', TOKEN);
     abox = await openAbox(env, { fake: { capabilities: { tty: false }, effective: HARDENED } });
     const id = await claudeBox(abox);
     await expect(
@@ -283,5 +287,90 @@ describe('startAgent (Claude Code inside a sandbox)', () => {
     await expect(
       a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 }),
     ).rejects.toMatchObject({ code: 'conflict' });
+  });
+});
+
+describe('the login the sandbox got (token warnings)', () => {
+  const API_KEY = `sk-ant-api03-${'k'.repeat(95)}`;
+  const start = (a: Abox, id: string) =>
+    a.startAgent(HUMAN, id, { agent: 'claude', cols: 80, rows: 24 });
+
+  it('says nothing about a token from claude setup-token', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    expect((await a.checkAgent(HUMAN, id, 'claude')).warnings).toBeUndefined();
+    expect((await start(a, id)).warnings).toBeUndefined();
+  });
+
+  it('warns about an API key passed as CLAUDE_CODE_OAUTH_TOKEN, and audits it without the value', async () => {
+    const a = await setup({ token: API_KEY });
+    const id = await claudeBox(a);
+    const s = await start(a, id);
+    expect(s.bypass).toBe(true);
+    expect(s.warnings).toHaveLength(1);
+    expect(s.warnings![0]).toContain('is an API key');
+    expect(s.warnings![0]).toContain('ANTHROPIC_API_KEY');
+    expect((await a.checkAgent(HUMAN, id, 'claude')).warnings).toEqual(s.warnings);
+    const [row] = await audited(a, 'agent.start');
+    expect(row!['warnings']).toEqual(s.warnings);
+    expect(JSON.stringify(s)).not.toContain(API_KEY);
+    expect(JSON.stringify(await a.queryAudit(HUMAN, { limit: 200 }))).not.toContain(API_KEY);
+  });
+
+  it('warns about a token cut off when pasted, with its length', async () => {
+    const a = await setup({ token: TOKEN.slice(0, 89) });
+    const id = await claudeBox(a);
+    const w = (await a.checkAgent(HUMAN, id, 'claude')).warnings;
+    expect(w).toHaveLength(1);
+    expect(w![0]).toContain('only 89 characters');
+  });
+
+  it('warns about a value that is no token at all', async () => {
+    const a = await setup({ token: 'not-a-token' });
+    const id = await claudeBox(a);
+    expect((await a.checkAgent(HUMAN, id, 'claude')).warnings![0]).toContain(
+      'does not start like a token',
+    );
+  });
+
+  it('says when the keyring value changed after the sandbox was created', async () => {
+    const a = await setup({ token: TOKEN.slice(0, 89) });
+    const id = await claudeBox(a);
+    await env.secrets.set!('claude-code-oauth-token', TOKEN);
+    const w = (await a.checkAgent(HUMAN, id, 'claude')).warnings ?? [];
+    expect(w).toHaveLength(2);
+    expect(w[1]).toContain('changed in the keyring after this sandbox was created');
+    // a new sandbox gets the new value, and the warnings are gone
+    const fresh = await claudeBox(a);
+    expect((await a.checkAgent(HUMAN, fresh, 'claude')).warnings).toBeUndefined();
+  });
+
+  it('notices a renewed token of the same kind and length, and keeps only a salted fingerprint', async () => {
+    const a = await setup();
+    const id = await claudeBox(a);
+    const renewed = `sk-ant-oat01-${'r'.repeat(95)}`;
+    await env.secrets.set!('claude-code-oauth-token', renewed);
+    const w = (await a.checkAgent(HUMAN, id, 'claude')).warnings ?? [];
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('changed in the keyring');
+    const view = JSON.stringify(await a.inspectSandbox(HUMAN, id));
+    expect(view).not.toContain(TOKEN.slice(13, 30));
+    expect(view).not.toContain(renewed.slice(13, 30));
+  });
+
+  it('follows the env mapping in config.yaml (an API key as ANTHROPIC_API_KEY is fine)', async () => {
+    const config = parseConfig(
+      'secrets:\n  claude-code-oauth-token:\n    env: ANTHROPIC_API_KEY\n',
+    );
+    const a = await setup({ token: API_KEY, config });
+    const id = await claudeBox(a);
+    expect((await a.checkAgent(HUMAN, id, 'claude')).warnings).toBeUndefined();
+    abox?.close();
+    env.cleanup();
+    const b = await setup({ config });
+    const id2 = await claudeBox(b);
+    expect((await b.checkAgent(HUMAN, id2, 'claude')).warnings![0]).toContain(
+      'passed as an API key',
+    );
   });
 });

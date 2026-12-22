@@ -179,10 +179,18 @@ abox agent claude my-sandbox --no-bypass    # normal mode with prompts even if b
 ```
 
 In the app: the sandbox's **Terminal** tab has a **Start Claude** button. Before Claude starts,
-both print one line: bypass mode on, or normal mode and the condition that failed. The
+both print one line: bypass mode on, or normal mode and the condition that failed; warnings about
+the token follow it (see below). The
 `claude-code` template contains Node.js 24, git and Claude Code (the npm package, current at image
 build; rebuild the template for a newer version) and is not offered to agents by the built-in
 policy.
+
+**When Claude answers 401.** A sandbox gets the token when it is created. abox notes what kind of
+value that was, how long, and a salted fingerprint (never the value) and warns at each start, also with `--check` and in
+the app: an API key (`sk-ant-api…`) where a token from `claude setup-token` (`sk-ant-oat01-…`)
+belongs, or the other way round; a value that is neither; a token shorter than 100 characters
+(cut off when pasted; `abox secret set` prints the length it stored); and a keyring value that
+changed after the sandbox was created (the sandbox keeps the old one: create a new sandbox).
 
 **When is bypass mode on?** Only when every condition holds. abox checks them from what it recorded
 when it created the sandbox and what the engine reports, never from anything inside the sandbox:

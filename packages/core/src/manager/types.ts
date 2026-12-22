@@ -618,7 +618,12 @@ export interface AgentStartOptions {
 }
 
 /** Whether the agent may run without permission prompts in a sandbox, and if not, which condition failed. */
-export type AgentCheckResult = { agent: AgentKind; sandboxId: string } & BypassDecision;
+export type AgentCheckResult = {
+  agent: AgentKind;
+  sandboxId: string;
+  /** Problems with the login the sandbox got (wrong kind of token, cut off, changed since); never a value. */
+  warnings?: string[];
+} & BypassDecision;
 
 /** A terminal running the agent, with the decision it was started with. */
 export type AgentSession = TtySession & AgentCheckResult;
