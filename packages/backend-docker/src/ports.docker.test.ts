@@ -11,6 +11,7 @@ import {
   TEST_SOCKET,
   dockerEnabled,
   newProvider,
+  CLEANUP_TIMEOUT_MS,
   sweepTestObjects,
 } from './__tests__/harness.js';
 import { defaultProxyAssets } from './proxy.js';
@@ -142,7 +143,7 @@ describe.skipIf(!dockerEnabled || !proxyAvailable)('port forwards (real docker)'
     for (const b of blockers) b.close();
     for (const id of ids) await provider.remove(id).catch(() => undefined);
     await sweepTestObjects();
-  }, 120_000);
+  }, CLEANUP_TIMEOUT_MS);
 
   it('claims port forwards for allowlist and open only', () => {
     expect(provider.capabilities().portForward).toEqual(['allowlist', 'open']);

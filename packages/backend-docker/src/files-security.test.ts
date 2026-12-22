@@ -5,7 +5,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PreparedImage, ResolvedTemplate, SandboxSpec } from '@abox/core';
 import { type DockerProvider } from './index.js';
 import { makeSpec, makeTemplate } from './__tests__/helpers.js';
-import { dockerEnabled, newProvider, sweepTestObjects, Tracker } from './__tests__/harness.js';
+import {
+  dockerEnabled,
+  newProvider,
+  CLEANUP_TIMEOUT_MS,
+  sweepTestObjects,
+  Tracker,
+} from './__tests__/harness.js';
 
 /**
  * The sandbox file APIs act with the identity of the sandbox user: they can never modify
@@ -46,7 +52,7 @@ describe.skipIf(!dockerEnabled)('sandbox file APIs act as the sandbox user (real
     await track.cleanup();
     await sweepTestObjects();
     await fs.rm(tmp, { recursive: true, force: true });
-  }, 120_000);
+  }, CLEANUP_TIMEOUT_MS);
 
   it('normal writes still work and belong to the sandbox user (workspace and /tmp)', async () => {
     const s = await sb();

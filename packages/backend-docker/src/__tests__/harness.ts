@@ -133,6 +133,12 @@ async function leftovers(docker: Docker, filters: { label: string[] }): Promise<
 }
 
 /**
+ * For the `afterAll` that calls `sweepTestObjects`: minutes on an engine with many images. After a
+ * timeout the sweep would go on and take the objects of the next suite with it.
+ */
+export const CLEANUP_TIMEOUT_MS = 900_000;
+
+/**
  * Remove everything this process created (label `abox.dtest=<run>`): containers (any state, also
  * `created` ones that never started and ones whose TTL ended), networks, volumes, images. Retries and
  * fails loudly when something is still there, so a leak shows up as a failed test run instead of
