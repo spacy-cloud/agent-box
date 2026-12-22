@@ -377,6 +377,22 @@ describe('the login the sandbox got (token warnings)', () => {
     expect(JSON.stringify(r)).not.toContain(renewed.slice(13, 30));
   });
 
+  it('does not wait for a backend that never says what a sandbox was created with', async () => {
+    const renewed = TOKEN.replace(/ab/g, 'cd');
+    const a = await setup({ fake: { execHandler: () => ({ stdout: `new ${renewed}\n` }) } });
+    const id = await claudeBox(a);
+    const backend = fakeOf(env);
+    await env.secrets.set!('claude-code-oauth-token', renewed);
+    let asked = 0;
+    const createdEnv = backend.createdEnv.bind(backend);
+    backend.createdEnv = () => (asked++ === 0 ? new Promise(() => undefined) : createdEnv(id));
+    const r = await a.exec(HUMAN, id, { command: 'env' });
+    expect(JSON.stringify(r)).toContain('new ***');
+    // nothing was kept from the attempt that failed
+    await a.exec(HUMAN, id, { command: 'env' });
+    expect(asked).toBeGreaterThan(1);
+  }, 20_000);
+
   it('keeps no fingerprint of a value that could be guessed', async () => {
     const stored = async (token: string): Promise<string> => {
       const a = await setup({ token });

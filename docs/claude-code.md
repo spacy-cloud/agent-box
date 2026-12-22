@@ -186,7 +186,8 @@ build; rebuild the template for a newer version) and is not offered to agents by
 policy.
 
 **When Claude answers 401.** A sandbox gets the token when it is created. abox notes what kind of
-value that was, how long, and a salted fingerprint (never the value) and warns at each start, also with `--check` and in
+value that was, how long, and for something with the form of a token also a salted fingerprint
+(never the value; none for a short or unknown value, which could be guessed from it) and warns at each start, also with `--check` and in
 the app: an API key (`sk-ant-api…`) where a token from `claude setup-token` (`sk-ant-oat01-…`)
 belongs, or the other way round; a value that is neither; a token shorter than 100 characters
 (cut off when pasted; `abox secret set` prints the length it stored); and a keyring value that

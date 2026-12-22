@@ -142,9 +142,10 @@ export interface SandboxProvider {
   inspect(id: SandboxId): Promise<SandboxInfo>;
   /**
    * The environment the sandbox was created with (`SandboxSpec.env`, possibly with more from the
-   * image), from what the backend itself keeps, never from inside the sandbox. It holds approved
-   * `inject: env` secrets: the manager uses it only to mask their values in output, also after the
-   * keyring got a new value. Optional; absent = only the current keyring values are masked.
+   * image), from what the backend itself keeps, not from inside the sandbox (the process backend
+   * keeps it in a file of the same user, which does not isolate). It holds approved `inject: env`
+   * secrets: the manager uses it only to mask their values in output, also after the keyring got a
+   * new value. Optional; absent = only the current keyring values are masked.
    */
   createdEnv?(id: SandboxId): Promise<Record<string, string>>;
   list(filter?: SandboxFilter): Promise<SandboxInfo[]>;

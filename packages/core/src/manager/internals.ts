@@ -138,6 +138,8 @@ export interface PolicyProblem {
 
 const PREPARING_MAX_AGE_MS = 30 * 60_000;
 const POLICY_POLL_MS = 500;
+/** How long masking waits for the environment a sandbox was created with. */
+const CREATED_ENV_TIMEOUT_MS = 3000;
 
 export class Internals {
   readonly paths: AboxPaths;
@@ -778,15 +780,24 @@ export class Internals {
     if (cached) return cached;
     const inEnv = refs.filter((r) => r.inject === 'env');
     if (inEnv.length === 0) return [];
+    let timer: NodeJS.Timeout | undefined;
     try {
-      const env = await (await this.providerForRecord(rec)).createdEnv?.(rec.id);
+      // masking must not hold up a command when the backend does not answer
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('no answer')), CREATED_ENV_TIMEOUT_MS);
+      });
+      const read = (async () => (await this.providerForRecord(rec)).createdEnv?.(rec.id))();
+      const env = await Promise.race([read, late]);
       const values = inEnv
         .map((r) => env?.[r.env ?? this.config.secrets?.[r.ref]?.env ?? envNameFor(r.ref)])
         .filter((v) => v !== undefined);
-      this.createdSecrets.set(rec.id, values);
+      // incomplete (the backend could not read them): tried again next time
+      if (values.length === inEnv.length) this.createdSecrets.set(rec.id, values);
       return values;
     } catch {
       return []; // backend unreachable: tried again next time
+    } finally {
+      clearTimeout(timer);
     }
   }
 
