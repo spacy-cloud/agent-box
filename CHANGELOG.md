@@ -633,6 +633,8 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 - Taking a snapshot or deleting a sandbox no longer deletes untagged images that were built on one of its snapshots
   (they inherit the labels), and deleting a sandbox without snapshots is fast again on an engine with many images.
+- App: a row's **⋯** menu could close again right after it opened when the button had just been scrolled into view
+  (narrow window, wide table). It now closes on a scroll only when its button moves.
 - `config.yaml` refused `secrets.<ref>.env`, the documented way to give a secret another environment variable (for
   example an API key as `ANTHROPIC_API_KEY` for the `claude-code` template); the injection code already supported it.
 - App: the whole window could be scrolled on long pages (noticed after the shortcuts dialog): the screen-reader

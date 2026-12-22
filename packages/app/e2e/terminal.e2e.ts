@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { openAbox } from '@abox/runtime';
 import type { AboxRuntime } from '@abox/runtime';
-import { DOCKER, axeViolations, launchGui, makeHome } from './helpers';
+import { DOCKER, axeViolations, launchGui, makeHome, nav } from './helpers';
 import type { TestHome } from './helpers';
 
 test.skip(!DOCKER, 'needs a docker engine: run with ABOX_TEST_DOCKER=1');
@@ -58,6 +58,9 @@ async function type(page: Page, text: string): Promise<void> {
 test('terminal tab: type a command, see output, resize, exit ends the session, reconnect, tab switch closes the session', async () => {
   const { app, page, errors } = await launchGui(h);
   try {
+    await nav(page)
+      .getByRole('button', { name: /^Sandbox/ })
+      .click();
     await page
       .locator('tr', { hasText: 'term-box' })
       .getByRole('button', { name: 'term-box', exact: true })
@@ -123,6 +126,9 @@ test('terminal tab: type a command, see output, resize, exit ends the session, r
 
 test('closing the window ends the terminal session', async () => {
   const { app, page } = await launchGui(h);
+  await nav(page)
+    .getByRole('button', { name: /^Sandbox/ })
+    .click();
   await page
     .locator('tr', { hasText: 'term-box' })
     .getByRole('button', { name: 'term-box', exact: true })

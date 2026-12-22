@@ -15,6 +15,7 @@ import {
   TEST_SOCKET,
   dockerEnabled,
   newProvider,
+  CLEANUP_TIMEOUT_MS,
   sweepTestObjects,
   Tracker,
 } from './__tests__/harness.js';
@@ -51,7 +52,7 @@ describe.skipIf(!dockerEnabled)('DockerProvider (real docker)', () => {
     await track.cleanup();
     await sweepTestObjects();
     await fs.rm(tmp, { recursive: true, force: true });
-  }, 120_000);
+  }, CLEANUP_TIMEOUT_MS);
 
   // -------------------------------------------------------------------------
   describe('prepare / images', () => {
@@ -420,8 +421,9 @@ describe.skipIf(!dockerEnabled)('DockerProvider (real docker)', () => {
       });
       expect(asRoot.stdout).toMatch(/CapEff:\s+0000000000000000/);
       expect(asRoot.stdout).not.toMatch(/rc=0/);
-      // /tmp is tmpfs and writable; rootfs writable by default
-      expect((await run(s, 'echo x > /tmp/f && mount | grep " /tmp " | head -1')).stdout).toMatch(
+      // /tmp is tmpfs and writable (not `mount`: BusyBox prints nothing when the engine's overlay
+      // line is long, as with many image layers); rootfs writable by default
+      expect((await run(s, 'echo x > /tmp/f && grep " /tmp " /proc/mounts')).stdout).toMatch(
         /tmpfs/,
       );
     });
@@ -1547,7 +1549,9 @@ describe.skipIf(!dockerEnabled)('DockerProvider (real docker)', () => {
             (await run(s, 'cat /tmp/top.txt /tmp/d/e/secret; stat -c "%a %U" /tmp/d/e/secret'))
               .stdout,
           ).toBe('tops3cret600 dev\n');
-          expect((await run(s, 'mount | grep " /tmp " | cut -d" " -f1')).stdout).toBe('tmpfs\n');
+          expect((await run(s, 'grep " /tmp " /proc/mounts | cut -d" " -f1')).stdout).toBe(
+            'tmpfs\n',
+          );
         };
         await provider.start(s.id);
         await check();

@@ -12,6 +12,7 @@ import {
   TEST_SOCKET,
   dockerEnabled,
   newProvider,
+  CLEANUP_TIMEOUT_MS,
   sweepTestObjects,
 } from './__tests__/harness.js';
 import { defaultProxyAssets } from './proxy.js';
@@ -41,6 +42,7 @@ describe.skipIf(!dockerEnabled)('instance separation on one engine (real docker)
   const A = newProvider({ instanceId: idA });
   const B = newProvider({ instanceId: idB });
   const legacy = createDockerProvider(host, {
+    socketPath: TEST_SOCKET,
     stopTimeoutSec: 1,
     extraLabels: { [TEST_LABEL]: TEST_RUN },
   });
@@ -82,7 +84,7 @@ describe.skipIf(!dockerEnabled)('instance separation on one engine (real docker)
   afterAll(async () => {
     for (const [p, id] of created) await p.remove(id).catch(() => undefined);
     await sweepTestObjects();
-  }, 120_000);
+  }, CLEANUP_TIMEOUT_MS);
 
   it('stamps abox.instance on the sandbox, the environment image and the snapshot', async () => {
     expect((await raw.getImage(imgA.ref).inspect()).Config.Labels['abox.instance']).toBe(idA);

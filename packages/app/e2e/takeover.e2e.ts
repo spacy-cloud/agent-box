@@ -23,6 +23,7 @@ test('a marker written by another process (a terminal elsewhere) shows as banner
   const { app, page } = await launchGui(h);
   const agent = await openAgent(h);
   let state: StateStore | undefined;
+  let heartbeat: NodeJS.Timeout | undefined;
   try {
     const first = await agent.abox.createSandbox(agent.caller, SHELL_REQ(h.project, 'held-box'), {
       waitForApprovalMs: 0,
@@ -42,6 +43,8 @@ test('a marker written by another process (a terminal elsewhere) shows as banner
     // the terminal of a human is another process: it only shares the state database
     state = StateStore.open(agent.paths.stateDb);
     state.humanSessions.begin({ id: 'e2e-term', sandboxId: id, actor: 'human', pid: process.pid });
+    // the sign of life of that process: without it the session counts as gone after a while
+    heartbeat = setInterval(() => state?.humanSessions.touch('e2e-term'), 5000);
 
     await expect(row).toContainText('Mensch am Terminal', { timeout: 15_000 });
     await row.getByRole('button', { name: 'held-box', exact: true }).click();
@@ -70,11 +73,13 @@ test('a marker written by another process (a terminal elsewhere) shows as banner
     }
     await row.getByRole('button', { name: 'held-box', exact: true }).click();
 
+    clearInterval(heartbeat);
     state.humanSessions.end('e2e-term');
     await expect(banner).toBeHidden({ timeout: 15_000 });
     const r = await agent.abox.exec(agent.caller, id, { argv: ['true'] }, { waitForApprovalMs: 0 });
     expect(['completed', 'pending_approval']).toContain(r.status);
   } finally {
+    clearInterval(heartbeat);
     state?.close();
     await agent.close();
     await app.close();
@@ -98,6 +103,9 @@ test.describe('with a container engine', () => {
       if (made.status !== 'created') throw new Error(`not created: ${made.status}`);
       id = made.sandbox.id;
 
+      await nav(page)
+        .getByRole('button', { name: /^Sandbox/ })
+        .click();
       // live usage in the table (the sandbox runs, the engine reports it)
       const row = page.locator('tr', { hasText: 'take-box' });
       await expect(row.getByTestId('usage')).toContainText('RAM', { timeout: 30_000 });
