@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { TOOL_NAMES } from '@abox/mcp';
+import { GUARD_CASES } from './guard-cases.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(root, '..', '..');
@@ -454,6 +455,25 @@ describe('agent-kit plugin', () => {
       }
     });
 
+    it.each(GUARD_CASES)('"%s" is refused=%s (guard-cases.ts)', (command, refused) => {
+      const r = call(bash(command));
+      expect(r.stderr).toBe('');
+      expect(r.stdout.includes('"deny"')).toBe(refused);
+    });
+
+    it.each([
+      ['here-documents', `cat ${'<<A '.repeat(15000)}\n`],
+      ['redirections', `echo ${'>a'.repeat(30000)}`],
+      ['subshells', '(a)'.repeat(20000)],
+      ['a variable that doubles', `P=~/.config/abox;${'P=$P$P;'.repeat(8000)}`],
+      ['directories', 'cd ~/.config/abox;cd a;'.repeat(2500)],
+    ])('takes no long time for many %s', (_what, command) => {
+      const started = Date.now();
+      const r = call(bash(`abox ls; ${command}`));
+      expect(Date.now() - started).toBeLessThan(4000);
+      expect(r.signal).toBeNull();
+    });
+
     it('checks very long commands line by line, in time', () => {
       const body = Array.from({ length: 20000 }, (_, i) => `line ${i} of a file`).join('\n');
       const started = Date.now();
@@ -476,6 +496,7 @@ describe('agent-kit plugin', () => {
         "cat <<'EOF-1'\nx\nEOF-1\nabox approvals approve a1",
         'echo $((1<<x))\nabox approvals approve a1',
         'cp /tmp/p ~/.config/abox/policy.yaml 2>/dev/null',
+        'cat <<EOF\n$(\nabox approvals approve a1\n)\nEOF',
       ]) {
         expect(call(bash(pad + hidden)).stdout, hidden).toContain('"deny"');
       }
