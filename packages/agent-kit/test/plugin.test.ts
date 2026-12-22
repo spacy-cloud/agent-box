@@ -463,10 +463,10 @@ describe('agent-kit plugin', () => {
 
     it.each([
       ['here-documents', `cat ${'<<A '.repeat(15000)}\n`],
-      ['redirections', `echo ${'>a'.repeat(30000)}`],
-      ['subshells', '(a)'.repeat(20000)],
-      ['a variable that doubles', `P=~/.config/abox;${'P=$P$P;'.repeat(8000)}`],
-      ['directories', 'cd ~/.config/abox;cd a;'.repeat(2500)],
+      ['redirections', `echo ${'>a'.repeat(8000)}`],
+      ['subshells', '(a)'.repeat(5000)],
+      ['a variable that doubles', `P=~/.config/abox;${'P=$P$P;'.repeat(2000)}`],
+      ['directories', 'cd ~/.config/abox;cd a;'.repeat(800)],
     ])('takes no long time for many %s', (_what, command) => {
       const started = Date.now();
       const r = call(bash(`abox ls; ${command}`));

@@ -121,8 +121,17 @@ describe('dist/bin.js', () => {
   }, 60_000);
 
   it('exits 130 when an exec is interrupted', async () => {
-    const { child, exited } = spawnBin(t, ['exec', id, '--', 'sleep', '30']);
-    await sleep(1500);
+    const { child, res, exited } = spawnBin(t, [
+      'exec',
+      id,
+      '--',
+      'sh',
+      '-c',
+      'echo ready; sleep 30',
+    ]);
+    const until = Date.now() + 15_000;
+    while (!res.stdout.includes('ready') && Date.now() < until) await sleep(100);
+    expect(res.stdout).toContain('ready');
     child.kill('SIGINT');
     const code = await exited;
     expect([130, 1, 5]).toContain(code);
