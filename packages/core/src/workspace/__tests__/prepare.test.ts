@@ -387,7 +387,7 @@ describe('prepareWorkspace', () => {
         expect(r.warnings.join('\n')).not.toContain('alias.');
       });
 
-      it('a program with a space in its path is one path', async () => {
+      it('a program outside with a space in its path is one path', async () => {
         const { root, src, sandboxDir } = await setup();
         await write(join(root, 'Some App/bin/app'), '#!/bin/sh\n');
         await write(join(src, 'my tools/x.sh'), '#!/bin/sh\n');
@@ -396,8 +396,31 @@ describe('prepareWorkspace', () => {
         git(src, 'config', 'sequence.editor', '"/no/such App/bin/app" -w');
         git(src, 'config', 'core.pager', "'./my tools/x.sh' --all");
         const r = await mountOf(src, sandboxDir);
-        expect(readonly(r).sort()).toEqual(['.git', 'my tools']);
+        // in the work tree both readings count: a file there proves nothing
+        expect(readonly(r).sort()).toEqual(['.git', 'my tools', 'tools']);
         expect(r.warnings.join('\n')).not.toMatch(/App/);
+      });
+
+      it.each([
+        ['alias.a', "rebase --exec 'sh tools/x.sh' main", 'sh tools/x.sh'],
+        ['core.fsmonitor', "sh -c 'exec ./tools/x.sh'", 'exec ./tools/x.sh'],
+        ['core.pager', "'./tools/x.sh --all'", './tools/x.sh --all'],
+      ])('a file named like the command in %s = %s hides nothing', async (key, value, decoy) => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, 'tools/x.sh'), '#!/bin/sh\n');
+        git(src, 'config', key, value);
+        await write(join(src, decoy), 'x\n');
+        expect(readonly(await mountOf(src, sandboxDir))).toContain('tools');
+        // nor through a link outside that leads into the work tree
+        await symlink(src, join(root, 'li nk'));
+        git(src, 'config', key, `sh -c '${join(root, 'li nk')}/tools/x.sh'`);
+        expect(readonly(await mountOf(src, sandboxDir))).toContain('tools');
+      });
+
+      it('warns about a missing program that a quoted command names', async () => {
+        const { src, sandboxDir } = await setup();
+        git(src, 'config', 'core.pager', "sh -c '/usr/bin/env ./new/x.sh'");
+        expect((await mountOf(src, sandboxDir)).warnings.join('\n')).toContain('new/x.sh');
       });
 
       it('a config file that includes itself several times is read once', async () => {

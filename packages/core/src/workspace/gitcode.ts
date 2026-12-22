@@ -182,7 +182,10 @@ interface CodeRef {
   path: string;
   /** Not surely a path (a branch `origin/main`, a command in quotes): counts only if it exists. */
   ifExists?: boolean;
-  /** Found inside this text, which is one path with a space in it if that exists. */
+  /**
+   * Found inside this text, which may be one path with a space in it. A file of that name settles
+   * it only outside the work tree: inside, the sandbox could create one to hide the programs.
+   */
   unless?: string;
 }
 
@@ -215,7 +218,8 @@ function commandPaths(value: string): CodeRef[] {
       for (const ref of out.slice(from)) {
         ref.unless ??= w;
         // `/opt/Some App/bin/app`, where that does not exist: `App/bin/app` is no path
-        if (/^~?\//.test(program) && ref.path !== program) ref.ifExists = true;
+        if (/^~?\//.test(program) && ref.path !== program && !/^\.{0,2}\//.test(ref.path))
+          ref.ifExists = true;
       }
       return;
     }
@@ -475,8 +479,17 @@ export async function gitCodeInWorkTree(
     found.set(key, { rel, why, exists, ...(link ? { link: true } : {}) });
   };
   const add = async (ref: string | CodeRef, why: string, base: string): Promise<void> => {
-    const { path: p, ifExists, unless } = typeof ref === 'string' ? { path: ref } : ref;
-    if (unless !== undefined && (await isFile(resolve(base, expandHome(unless, home))))) return;
+    const { path: p, unless } = typeof ref === 'string' ? { path: ref } : ref;
+    let ifExists = typeof ref !== 'string' && ref.ifExists === true;
+    if (unless !== undefined) {
+      const whole = resolve(base, expandHome(unless, home));
+      if (await isFile(whole)) {
+        const roots = [workTree, workTreeReal].map((r) => r + sep);
+        const real = await realpath(whole).catch(() => whole);
+        if (![whole, real].some((f) => roots.some((r) => f.startsWith(r)))) return;
+        ifExists = true;
+      }
+    }
     const expanded = expandHome(p, home);
     // not normalized: `..` after a link is resolved by the system, not by text
     const abs = isAbsolute(expanded)
