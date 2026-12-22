@@ -342,6 +342,11 @@ describe('prepareWorkspace', () => {
         ['alias.a', 'bisect run tools/x.sh'],
         ['alias.a', 'difftool -x ./tools/x.sh'],
         ['alias.a', 'fetch --upload-pack=./tools/x.sh'],
+        ['alias.a', 'fetch --upload=./tools/x.sh'],
+        ['alias.a', 'grep -nO./tools/x.sh TODO'],
+        ['alias.a', 'init --template=./tools'],
+        ['alias.a', 'clone -c core.hooksPath=tools'],
+        ['alias.a', 'clone ext::./tools/x.sh'],
         ['alias.a', '--exec-path=./tools status'],
         ['alias.a', '-p -c core.fsmonitor=./tools/x.sh status'],
         ['gc.recentObjectsHook', './tools/x.sh'],
@@ -366,9 +371,33 @@ describe('prepareWorkspace', () => {
         git(src, 'config', 'alias.c', 'log -p -- docs/x.md');
         git(src, 'config', 'alias.d', 'push origin HEAD:refs/heads/x');
         git(src, 'config', 'alias.e', 'lg origin/main');
+        for (const [i, v] of [
+          'grep -n TODO -- docs/x.md',
+          'grep -O -e x docs/x.md',
+          'sparse-checkout set docs docs/x.md',
+          'update-index --assume-unchanged docs/x.md',
+          'submodule update --init ./docs/x.md',
+          'difftool -- docs/x.md',
+          'check-ignore -v docs/x.md',
+          'config --file ./docs/x.md -l',
+        ].entries())
+          git(src, 'config', `alias.h${i}`, v);
         const r = await mountOf(src, sandboxDir);
         expect(readonly(r)).toEqual(['.git']);
         expect(r.warnings.join('\n')).not.toContain('alias.');
+      });
+
+      it('a program with a space in its path is one path', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(root, 'Some App/bin/app'), '#!/bin/sh\n');
+        await write(join(src, 'my tools/x.sh'), '#!/bin/sh\n');
+        await write(join(src, 'tools/x.sh'), '#!/bin/sh\n');
+        git(src, 'config', 'core.editor', `"${join(root, 'Some App/bin/app')}" -n -w`);
+        git(src, 'config', 'sequence.editor', '"/no/such App/bin/app" -w');
+        git(src, 'config', 'core.pager', "'./my tools/x.sh' --all");
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(['.git', 'my tools']);
+        expect(r.warnings.join('\n')).not.toMatch(/App/);
       });
 
       it('a config file that includes itself several times is read once', async () => {
