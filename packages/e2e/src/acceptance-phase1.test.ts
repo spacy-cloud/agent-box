@@ -696,6 +696,80 @@ resources: { cpus: 1, memory: 256m, disk: 1g, ttl: 30m }
       expect((await sh(ctx, A, id, 'cat /workspace/f.txt')).stdout).toContain('v2');
     }, 120_000);
 
+    it('parallel snapshots under the same name leave no untagged image', async () => {
+      const c = await ctx.create(A, { template: 'alpine-min', workspace: { mode: 'empty' } });
+      const id = c.sandbox.id;
+      const untagged = (): string[] =>
+        execFileSync(
+          'docker',
+          [
+            'images',
+            '-a',
+            '--format',
+            '{{.ID}} {{.Repository}}:{{.Tag}}',
+            '--filter',
+            `label=abox.snapshot-of=${id}`,
+          ],
+          { encoding: 'utf8' },
+        )
+          .split('\n')
+          .filter((l) => l.includes('<none>'));
+      await sh(ctx, A, id, 'echo v1 > /workspace/f.txt');
+      await ctx.abox.snapshot(A, id, 'same');
+      for (let round = 0; round < 2; round++) {
+        await sh(ctx, A, id, `echo r${round} > /workspace/f.txt`);
+        await Promise.allSettled([1, 2, 3].map(() => ctx.abox.snapshot(A, id, 'same')));
+      }
+      expect(untagged()).toEqual([]);
+      await ctx.abox.restore(A, id, 'same');
+      expect((await sh(ctx, A, id, 'cat /workspace/f.txt')).stdout).toContain('r1');
+    }, 180_000);
+
+    it('a snapshot removes what parallel snapshots from another process left untagged', async () => {
+      // two manager processes on the same state: each serializes only its own snapshots
+      const w = makeEnv();
+      const one = await openAbox(w, { instance: 'snap2p' });
+      const two = await openAbox(w, { reconcileOnOpen: false, instance: 'snap2p' });
+      try {
+        await one.abox.buildTemplate(HUMAN, 'alpine-min');
+        const c = await one.create(A, { template: 'alpine-min', workspace: { mode: 'empty' } });
+        const id = c.sandbox.id;
+        const untagged = (): string[] =>
+          execFileSync(
+            'docker',
+            [
+              'images',
+              '-a',
+              '--format',
+              '{{.ID}} {{.Repository}}:{{.Tag}}',
+              '--filter',
+              `label=abox.snapshot-of=${id}`,
+            ],
+            { encoding: 'utf8' },
+          )
+            .split('\n')
+            .filter((l) => l.includes('<none>'));
+        await one.abox.snapshot(A, id, 'same');
+        for (let round = 0; round < 3; round++) {
+          await sh(one, A, id, `echo r${round} > /workspace/f.txt`);
+          await Promise.allSettled([
+            one.abox.snapshot(A, id, 'same'),
+            two.abox.snapshot(A, id, 'same'),
+          ]);
+        }
+        // the next snapshot, in a later second, takes the tag from all of them
+        await new Promise((r) => setTimeout(r, 1100));
+        await one.abox.snapshot(A, id, 'same');
+        expect(untagged()).toEqual([]);
+        await one.abox.restore(A, id, 'same');
+        expect((await sh(one, A, id, 'cat /workspace/f.txt')).stdout).toContain('r2');
+      } finally {
+        await two.close();
+        await one.close();
+        w.cleanup();
+      }
+    }, 300_000);
+
     it('process backend: snapshot and restore work end to end', async () => {
       const sb = createdOf(
         await ctx.abox.createSandbox(HUMAN_YES, {

@@ -76,29 +76,47 @@ describe('ensureDirs', () => {
 
 describe('configOverride', () => {
   const home = '/home/u';
+  const dflt = {
+    defaultConfigDir: `${home}/.config/abox`,
+    defaultDataDir: `${home}/.local/share/abox`,
+  };
   it('is undefined for the default location', () => {
     expect(configOverride({ HOME: home }, home)).toBeUndefined();
     expect(
       configOverride({ HOME: home, XDG_CONFIG_HOME: `${home}/.config` }, home),
     ).toBeUndefined();
+    expect(
+      configOverride({ HOME: home, XDG_DATA_HOME: `${home}/.local/share` }, home),
+    ).toBeUndefined();
     expect(configOverride({ HOME: home, ABOX_HOME: '  ' }, home)).toBeUndefined();
   });
-  it('names the directory, the default and the variable that moved it', () => {
+  it('names the directories, the defaults and the variable that moved them', () => {
     expect(configOverride({ HOME: home, ABOX_HOME: '/tmp/x' }, home)).toEqual({
+      ...dflt,
       configDir: '/tmp/x/config',
-      defaultConfigDir: `${home}/.config/abox`,
+      dataDir: '/tmp/x/data',
       vars: ['ABOX_HOME'],
     });
     expect(configOverride({ HOME: home, XDG_CONFIG_HOME: '/srv/cfg' }, home)).toEqual({
+      ...dflt,
       configDir: '/srv/cfg/abox',
-      defaultConfigDir: `${home}/.config/abox`,
+      dataDir: dflt.defaultDataDir,
       vars: ['XDG_CONFIG_HOME'],
+    });
+  });
+  it('notices XDG_DATA_HOME, which moves state.db (approvals, agent tokens, audit log)', () => {
+    expect(configOverride({ HOME: home, XDG_DATA_HOME: '/srv/data' }, home)).toEqual({
+      ...dflt,
+      configDir: dflt.defaultConfigDir,
+      dataDir: '/srv/data/abox',
+      vars: ['XDG_DATA_HOME'],
     });
   });
   it('also notices a HOME other than the home directory of the account', () => {
     expect(configOverride({ HOME: '/srv/agent-home' }, home)).toEqual({
+      ...dflt,
       configDir: '/srv/agent-home/.config/abox',
-      defaultConfigDir: `${home}/.config/abox`,
+      dataDir: '/srv/agent-home/.local/share/abox',
       vars: ['HOME'],
     });
   });

@@ -126,19 +126,28 @@ Mount checks happen in the core, not in the backend.
   configuration (system, global, the repository's and the worktree's, with includes): the
   `core.hooksPath` directory (husky and similar tools keep it in the project), paths that a
   command in the config names (`core.fsmonitor`, pagers, editors, `diff.external`, filter, diff and
-  merge drivers, difftools, credential helpers, aliases, `core.gitProxy`, `gpg.program`; every word
-  of the command that contains a `/` counts) and config files that an `include` or `includeIf`
-  names, whether they exist and whether the condition holds or not. abox mounts the **top-level
+  merge drivers, difftools, credential helpers, `hook.<name>.command`, `sendemail` commands,
+  `core.gitProxy`, `gpg.program`, `tar.<format>.command`, `imap.tunnel`, git-lfs transfer agents
+  and extensions, shell aliases with `!` and `-c key=value` in other aliases, also for the keys
+  below; every
+  word of the command that contains a `/` counts, also after a `=` as in `-oProxyCommand=./p`),
+  `init.templateDir`, and config files that an `include` or `includeIf` names, whether they exist
+  and whether the condition holds or not (a config file whose include git cannot read is still
+  read without it, and the files it includes are read one by one). A `..` after a symbolic link
+  is resolved as git does, through the link. abox mounts the **top-level
   entry** that contains such a place read-only (all of `.husky` for `.husky/_`, all of `tools` for
   `tools/fsm.sh`), because a directory above a read-only mount can be renamed away and recreated;
   `create` says which entries are read-only and why. Two cases cannot be protected and `create`
   warns about them: a place whose top-level entry does not exist yet (the sandbox could create
   it), and a top-level entry that is a symbolic link (a link cannot be mounted read-only, so the
-  sandbox could point it elsewhere; what it points to inside the project is protected). Commands
+  sandbox could point it elsewhere; what it points to inside the project is protected). A link
+  deeper on the way is kept as it is by mounting its top-level entry read-only. Commands
   that reach a project file without a `/` in their words (`make hooks`) are not recognised, and
   the `.git` of a submodule checkout is read-only but the folder above it is not. A `.git` that
   appears below the project folder and belongs to no submodule is reported by the export with a
-  warning: git on your host would treat that folder as a repository of its own.
+  warning: git on your host would treat that folder as a repository of its own. So is a new
+  folder that holds a git repository under another name (`HEAD` with `commondir`, or `config`
+  with `objects/` and `refs/`).
 - **A mounted folder without git.** Without a `.git` there is nothing to protect, and a sandbox
   can create one; git on your host (also a shell prompt or an editor that runs `git status`) would
   then run what its config says. `create` warns about it, and the export flags a `.git` that was
@@ -239,13 +248,15 @@ Three modes: `none` (default), `allowlist` and `open`.
    engine's own network namespace). Docker versions that forward DNS from internal networks
    (CVE-2024-29018, before 26.0.0, 25.0.5 and 23.0.11) are refused for `allowlist` as well.
    An `allowlist` sandbox created before this check keeps its old network; `start` refuses it
-   while that network has a host address, with a hint to export and recreate it.
+   while that network has a host address, with a hint to export and recreate it, and
+   `abox status` warns about one that is still running.
 2. A **proxy sidecar** is attached to that network and to an external one. It only forwards
    allowed destinations, and it only serves clients from the subnet of its sandbox's internal
    network: a connection from the external side (the host, another proxy) is closed before a
    request is read, so nobody else can use the sandbox's allowlist or its injected secrets.
    A sandbox created before this check keeps its proxy without it (a rule change still works);
-   recreate it to get the check.
+   recreate it to get the check. abox tells such a proxy by the keys of its config; a config it
+   cannot read makes a rule change fail without changing anything.
 3. `HTTP_PROXY`/`HTTPS_PROXY` are set in the sandbox. Because no other route exists, a program
    cannot bypass the proxy.
 4. Every request (destination, time, allowed or denied) is recorded.
@@ -568,11 +579,13 @@ A right that is not granted is denied outright, regardless of mode.
 bound to profile rights.
 
 An approval for a command covers the whole call, not only the command line: the request shows the
-working directory, the environment, stdin (size, SHA-256 and the beginning) and the timeout, and
-the approval is bound to exactly these. Only secrets abox knows are masked there: a value that merely
-looks like one (`token=…`) is shown, because hiding it would hide what runs. A value longer than 2000
-characters is shown by size, SHA-256 and its beginning. Where the command line in the request was
-shortened or had parts redacted by shape, `commandAsRun` shows it in full. One agent can have at most
+working directory, the environment, stdin (with size and SHA-256) and the timeout, and the approval
+is bound to exactly these. Only secrets abox knows are masked there: a value that merely looks like
+one (`token=…`) is shown, because hiding it would hide what runs. Every part is shown in full: an
+agent's request whose command, an env value or stdin is longer than 16 000 characters is refused
+(`policy_denied`) instead of being approved partly unseen; the agent can write such a script to a
+file in the sandbox and run that. Where the command line in the request was shortened or had parts
+redacted by shape, `commandAsRun` shows it in full. One agent can have at most
 `limits.maxPendingApprovals` (default 10) undecided requests at a time; further requests are refused
 until some are decided, so a flood cannot hide the request that matters.
 
@@ -985,7 +998,7 @@ of this documentation; it will be published per release alongside the changelog.
   decides the context, and it is stored only as a hash. Keep client configurations out of the
   sandbox workspace and out of reach of the agent, and define only the contexts you need.
 - **The environment of a stdio MCP server decides which configuration applies.** An MCP entry can
-  set `ABOX_HOME`, `XDG_CONFIG_HOME` or `HOME`; the server then reads `policy.yaml` and tokens from there.
+  set `ABOX_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `HOME`; the server then reads `policy.yaml`, tokens and the state (approvals, audit log) from there.
   The server says so on stderr (the client's MCP log) when it starts with a configuration other
   than the default. Check the `env` of abox entries in client configurations.
 - **Never write an HTTP token into a project file.** `.mcp.json` in a project ends up in every

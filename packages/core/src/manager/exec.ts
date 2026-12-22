@@ -6,6 +6,7 @@ import { AboxError } from '../errors.js';
 import { hashJson } from '../state/canonical.js';
 import type { SandboxRecord } from '../state/sandbox-registry.js';
 import type { Approval } from '../state/approval-queue.js';
+import { PENDING_RENEW_MS } from '../state/snapshots.js';
 import { canonicalizePath, checkHostPath, evaluateExec } from '../policy/index.js';
 import type { AgentContext } from '../policy/index.js';
 import { createSecretMasker } from '../secrets/mask.js';
@@ -74,16 +75,19 @@ export function requireRunning(I: Internals, rec: SandboxRecord): void {
 }
 
 /** Policy + approval for running a command in a sandbox (exec and background processes). */
-/** Longest part of stdin shown in an approval request. */
+/** Beginning of a value that is too long to show, in the request (it is refused anyway). */
 const STDIN_PREVIEW = 400;
 
-/** Longest env value or command shown in full in an approval; a longer one gets size and hash. */
-const SHOWN_TEXT = 2000;
+/**
+ * Longest command, env value or stdin that an approval shows in full. An agent's request with a
+ * longer one is refused instead of being approved partly unseen (see {@link tooLongToShow}).
+ */
+export const SHOWN_TEXT = 16_000;
 
 /**
  * A value as a human sees it in an approval: only secrets abox knows are masked (no guessing from
- * shapes like `token=…`, which would hide what runs), and a long value is summarised by size, hash
- * and a beginning instead of being cut silently.
+ * shapes like `token=…`, which would hide what runs). A value too long to show is summarised by
+ * size, hash and a beginning; such a request does not reach a human (see {@link tooLongToShow}).
  */
 function shownText(
   v: string,
@@ -120,7 +124,8 @@ export function execShown(
   }
   if (p.stdin !== undefined) {
     const buf = Buffer.from(p.stdin, 'utf8');
-    const head = mask(p.stdin.slice(0, STDIN_PREVIEW)).replace(
+    const full = p.stdin.length <= SHOWN_TEXT;
+    const text = mask(full ? p.stdin : p.stdin.slice(0, STDIN_PREVIEW)).replace(
       // eslint-disable-next-line no-control-regex
       /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,
       '?',
@@ -128,10 +133,28 @@ export function execShown(
     out['stdin'] = {
       bytes: buf.length,
       sha256: createHash('sha256').update(buf).digest('hex'),
-      beginning: p.stdin.length > STDIN_PREVIEW ? `${head}…` : head,
+      ...(full ? { text } : { beginning: `${text}…` }),
     };
   }
   if (p.timeoutMs !== undefined) out['timeoutMs'] = p.timeoutMs;
+  return out;
+}
+
+/**
+ * The parts of an exec request too long to show in full in an approval (command, env values,
+ * stdin). An agent's request that needs an approval and has one is refused: the human could not
+ * see all of what the approval would let run.
+ */
+export function tooLongToShow(
+  p: { env?: Record<string, string>; stdin?: string },
+  commandText: string,
+): string[] {
+  const out: string[] = [];
+  if (commandText.length > SHOWN_TEXT) out.push('the command');
+  for (const [k, v] of Object.entries(p.env ?? {})) {
+    if (v.length > SHOWN_TEXT) out.push(`env ${k}`);
+  }
+  if (p.stdin !== undefined && p.stdin.length > SHOWN_TEXT) out.push('stdin');
   return out;
 }
 
@@ -145,6 +168,7 @@ async function authorizeCommand(
   o: ExecCallOptions,
   action: string,
   shown: Record<string, unknown> = {},
+  tooLong: readonly string[] = [],
 ): Promise<Gated> {
   const ev = evaluateExec(
     ctx,
@@ -169,6 +193,18 @@ async function authorizeCommand(
   if (ev.decision === 'allow') return { ok: true };
   if (ctx.kind === 'human')
     return { ok: false, result: confirmationRequired(ev.reasons, ev.risks, ev.items) };
+  if (tooLong.length > 0) {
+    const reason = `${tooLong.join(', ')} is longer than ${SHOWN_TEXT} characters: too long to show in full in an approval`;
+    I.audit(ctx.owner, action, {
+      sandboxId: rec.id,
+      decision: 'deny',
+      details: { reasons: [reason] },
+    });
+    throw new AboxError('policy_denied', reason, {
+      hint: 'Write the script or data to a file in the sandbox (sandbox_write_file) and run that file; the approval then shows the command.',
+      details: { reasons: [reason] },
+    });
+  }
   const g = await gate(I, {
     ctx,
     kind: 'exec',
@@ -253,6 +289,7 @@ export async function execCommand(
     o,
     'sandbox.exec',
     execShown(params, masker, { text: commandDisplay(params), display }),
+    tooLongToShow(params, commandDisplay(params)),
   );
   if (!auth.ok) return auth.result;
   // a human may have taken the terminal while the approval was pending
@@ -489,6 +526,7 @@ export async function startProcess(
     o,
     'sandbox.process_start',
     execShown(params, masker, { text: commandDisplay(params), display }),
+    tooLongToShow(params, commandDisplay(params)),
   );
   if (!auth.ok) return auth.result;
   requireNotTakenOver(I, ctx, rec, 'sandbox.process_start');
@@ -866,10 +904,23 @@ export async function snapshotSandbox(
     }
   }
   let snapshotId: string;
+  // a snapshot of a large sandbox can take long: keep the reserved place while it runs
+  const renew =
+    reserved === undefined
+      ? undefined
+      : setInterval(() => {
+          try {
+            I.state.snapshots.touch(id, reserved);
+          } catch {
+            /* the next round tries again */
+          }
+        }, PENDING_RENEW_MS);
+  renew?.unref();
   try {
     snapshotId = await provider.snapshot(id, name);
     I.state.snapshots.add({ sandboxId: id, snapshotId, name });
   } finally {
+    if (renew) clearInterval(renew);
     if (reserved !== undefined) I.state.snapshots.delete(id, reserved);
   }
   I.audit(ctx.owner, 'sandbox.snapshot', {

@@ -24,8 +24,12 @@ function toSnapshot(r: Row): SnapshotRecord {
 
 /** Placeholder rows for snapshots being taken (see `reserve`). */
 const PENDING = 'pending:';
-/** A placeholder older than this is left over from a process that ended mid-snapshot. */
+/**
+ * A placeholder not renewed for this long is left over from a process that ended mid-snapshot
+ * (a running snapshot renews its placeholder every `PENDING_RENEW_MS`, see `touch`).
+ */
 const PENDING_MAX_AGE_MS = 30 * 60 * 1000;
+export const PENDING_RENEW_MS = 5 * 60 * 1000;
 
 export class Snapshots {
   private readonly ctx: RepoContext;
@@ -73,6 +77,13 @@ export class Snapshots {
         .run(sandboxId, id, name, this.ctx.now());
       return id;
     });
+  }
+
+  /** Keeps a placeholder of `reserve` alive while its snapshot is still being taken. */
+  touch(sandboxId: string, placeholderId: string): void {
+    this.ctx.db
+      .prepare('UPDATE snapshots SET created_at = ? WHERE sandbox_id = ? AND snapshot_id = ?')
+      .run(this.ctx.now(), sandboxId, placeholderId);
   }
 
   get(sandboxId: string, snapshotId: string): SnapshotRecord | undefined {

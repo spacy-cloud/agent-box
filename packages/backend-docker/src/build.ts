@@ -3,7 +3,7 @@ import type { Readable } from 'node:stream';
 import type Docker from 'dockerode';
 import { AboxError } from '@abox/core';
 
-/** Longest progress line kept in memory (an engine that never sends a newline is cut off). */
+/** Longest progress line kept in memory, in characters (an engine that never sends a newline is cut off). */
 export const MAX_PROGRESS_LINE = 1024 * 1024;
 
 interface BuildEvent {
@@ -48,22 +48,31 @@ export function followJsonLines(
       }
       if (typeof ev === 'object' && ev !== null) onEvent(ev as BuildEvent);
     };
+    // an exception in `onEvent` rejects the promise instead of escaping the stream's handler
     stream.on('data', (chunk: Buffer | string) => {
       if (done) return;
-      partial += typeof chunk === 'string' ? chunk : decoder.write(chunk);
-      let i: number;
-      while ((i = partial.indexOf('\n')) >= 0) {
-        handle(partial.slice(0, i));
-        partial = partial.slice(i + 1);
-      }
-      if (partial.length > maxLine) {
-        finish(new Error(`engine progress line longer than ${maxLine} bytes`));
+      try {
+        partial += typeof chunk === 'string' ? chunk : decoder.write(chunk);
+        let i: number;
+        while (!done && (i = partial.indexOf('\n')) >= 0) {
+          handle(partial.slice(0, i));
+          partial = partial.slice(i + 1);
+        }
+        if (partial.length > maxLine) {
+          finish(new Error(`engine progress line longer than ${maxLine} characters`));
+        }
+      } catch (e) {
+        finish(e instanceof Error ? e : new Error(String(e)));
       }
     });
     stream.on('end', () => {
       if (done) return;
-      handle(partial + decoder.end());
-      finish();
+      try {
+        handle(partial + decoder.end());
+        finish();
+      } catch (e) {
+        finish(e instanceof Error ? e : new Error(String(e)));
+      }
     });
     stream.on('error', (e: Error) => finish(e));
     stream.on('close', () => finish(new Error('engine progress stream ended early')));

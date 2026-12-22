@@ -723,6 +723,78 @@ describe('mount of a git repository: a new nested .git', () => {
   });
 });
 
+describe('a git repository directory under another name', () => {
+  it('is reported when the sandbox creates one, not when it was there already', async () => {
+    const root = await tmp();
+    const dir = join(root, 'repo');
+    await write(join(dir, 'x.txt'), 'x\n');
+    // one that the project already has (a test fixture, say)
+    await write(join(dir, 'fixtures/old/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, 'fixtures/old/config'), '[core]\n\tbare = true\n');
+    await write(join(dir, 'fixtures/old/objects/.keep'), '');
+    await write(join(dir, 'fixtures/old/refs/.keep'), '');
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['-C', dir, 'add', '.']);
+    execFileSync('git', [
+      '-C',
+      dir,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-qm',
+      'i',
+    ]);
+    const r = await prepareWorkspace({
+      ...common,
+      mode: 'mount',
+      source: dir,
+      sandboxDir: join(root, 'sb'),
+    });
+    await write(join(dir, 'tools/bare/HEAD'), 'ref: refs/heads/main\n');
+    await write(
+      join(dir, 'tools/bare/config'),
+      '[core]\n\tbare = false\n\tworktree = ..\n\tfsmonitor = touch /tmp/never\n',
+    );
+    await mkdir(join(dir, 'tools/bare/objects'), { recursive: true });
+    await mkdir(join(dir, 'tools/bare/refs'), { recursive: true });
+    const res = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp'),
+    });
+    expect(res.flagged).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: 'tools/bare',
+          reason: expect.stringMatching(/git repository directory/),
+        }),
+      ]),
+    );
+    expect(res.flagged.map((f) => f.path)).not.toContain('fixtures/old');
+    // a worktree's administrative folder: HEAD and commondir here, config, objects, refs there
+    await write(join(dir, 'x/b/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, 'x/b/commondir'), '../common\n');
+    await write(join(dir, 'x/b/config.worktree'), '[core]\n\tfsmonitor = touch /tmp/never\n');
+    await write(join(dir, 'x/common/config'), '[extensions]\n\tworktreeConfig = true\n');
+    await mkdir(join(dir, 'x/common/objects'), { recursive: true });
+    await mkdir(join(dir, 'x/common/refs'), { recursive: true });
+    const res2 = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp2'),
+    });
+    expect(res2.flagged.map((f) => f.path)).toEqual(expect.arrayContaining(['x/b', 'x/common']));
+    expect(res2.flagged.map((f) => f.path)).not.toContain('fixtures/old');
+    expect(res.warnings.join('\n')).toMatch(/tools\/bare holds a git repository directory/);
+  });
+});
+
 describe('mount of a folder that is no git repository', () => {
   it('reports a .git the sandbox created there, loudly, and does not export it', async () => {
     const root = await tmp();

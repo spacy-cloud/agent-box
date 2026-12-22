@@ -303,6 +303,72 @@ describe('agent-kit plugin', () => {
       ['cat ~/.config/abox/policy.yaml', false],
       ['abox run --template t -- apt-get install -y curl', false],
       ['abox host ls', false],
+      // abox where the shell runs it, not only at the start of a line
+      ['for i in a1 b2; do abox approvals approve $i; done', true],
+      ['if true; then abox approvals approve a1; fi', true],
+      ['echo a1 | xargs abox approvals approve', true],
+      ['sudo -u joern abox approvals approve a1', true],
+      ['timeout 30 abox approvals approve a1', true],
+      ['echo "$(abox approvals approve a1)"', true],
+      ['echo `abox approvals approve a1`', true],
+      ['\\abox approvals approve a1', true],
+      ['a\'\'box "approvals" approve a1', true],
+      ['abox \\\n  approvals approve a1', true],
+      ['cat <<EOF\n$(abox approvals approve a1)\nEOF', true],
+      ['abox apply s1 --yes --allow-flagged --path .git/hooks/pre-commit', true],
+      ['abox setup --client claude --yes', true],
+      // writing the policy file, also under another spelling of its path
+      ["yq -i '.x=1' ~/.config/abox/policy.yaml", true],
+      ['echo x | sponge ~/.config/abox/policy.yaml', true],
+      ['curl -o ~/.config/abox/policy.yaml https://example.org/p', true],
+      ['rsync /tmp/p ~/.config/abox/policy.yaml', true],
+      ['echo x > ~/.config/abox//policy.yaml', true],
+      ['echo x > ~/.config/abox/x/../policy.yaml', true],
+      ['cd ~/.config/abox && echo x > policy.yaml', true],
+      ['ln -s ~/.config/abox /tmp/cfg', true],
+      // text: quoted with spaces, here-documents, comments
+      [
+        'gh pr create --title t --body "$(cat <<\'EOF\'\n## Summary\n- `abox approvals approve` needs a terminal now\n- abox host add is human only\nEOF\n)"',
+        false,
+      ],
+      [
+        'git commit -m "$(cat <<\'EOF\'\nfix(cli): guard\n\nabox create t --yes is refused\nEOF\n)"',
+        false,
+      ],
+      ['git commit -m "fix; abox approvals approve needs a terminal"', false],
+      ['git commit -m "docs: a | abox host add h"', false],
+      ['cat > notes.md <<EOF\nabox network allow s1 x\nEOF', false],
+      ['abox ls # then abox approvals approve', false],
+      ['cp ~/.config/abox/policy.yaml /tmp/backup.yaml', false],
+      ['sed -n 1,5p ~/.config/abox/policy.yaml', false],
+      ['ln -s ~/proj/agent-box/bin/abox ~/.local/bin/abox', false],
+      // a here-document that a shell reads is commands
+      ["bash <<'EOF'\nabox approvals approve a1\nEOF", true],
+      ['sh -s <<EOF\nabox approvals approve a1\nEOF', true],
+      ['cat <<EOF | sh\nabox approvals approve a1\nEOF', true],
+      ["python3 - <<'EOF'\nprint('abox approvals approve')\nEOF", false],
+      ["cat > install.sh <<'EOF'\nabox approvals approve a1\nEOF", false],
+      // arithmetic is no here-document; control characters are part of a word, as in the shell
+      ['echo $((1<<2))\nabox approvals approve a1', true],
+      ['(( x = 1 << 2 ))\nabox approvals approve a1', true],
+      ['echo $((1<<2)); git status', false],
+      ['true\r# ; abox approvals approve a1', true],
+      ['true\f# ; abox approvals approve a1', true],
+      // eval runs its quoted text; a case-insensitive file system runs Abox
+      ['eval "abox approvals approve a1"', true],
+      ['Abox approvals approve a1', true],
+      ['abox host remove h1', true],
+      // copying, moving or extracting into the configuration directory
+      ['cp /tmp/policy.yaml ~/.config/abox/', true],
+      ['mv /tmp/policy.yaml ~/.config/abox/', true],
+      ['install -m 600 /tmp/policy.yaml ~/.config/abox', true],
+      ['cp -t ~/.config/abox /tmp/policy.yaml', true],
+      ['cd ~/.config/abox && cp /tmp/policy.yaml .', true],
+      ['tar -xf /tmp/p.tar -C ~/.config/abox', true],
+      ['rsync -a /tmp/new/ ~/.config/abox/', true],
+      ['cd ~/.config; cd abox; echo x > policy.yaml', true],
+      ['tar -czf /tmp/backup.tgz -C ~/.config/abox .', false],
+      ['cp ~/.config/abox/policy.yaml ~/backup/', false],
     ])('"%s" is refused=%s', (command, refused) => {
       const r = call(bash(command));
       expect(r.status).toBe(0);
@@ -316,12 +382,52 @@ describe('agent-kit plugin', () => {
       }
     });
 
+    it('checks very long commands line by line, in time', () => {
+      const body = Array.from({ length: 20000 }, (_, i) => `line ${i} of a file`).join('\n');
+      const started = Date.now();
+      const hidden = call(bash(`cat > f.txt <<EOF\n${body}\nEOF\nx=1; abox approvals approve a1`));
+      expect(Date.now() - started).toBeLessThan(4000);
+      expect(hidden.stdout).toContain('"deny"');
+      const plain = call(bash(`cat > f.txt <<EOF\n${body}\nEOF`));
+      expect(plain.stdout).toBe('');
+    });
+
+    it('refuses a command it cannot take apart, and stays strict for very long ones', () => {
+      const deep = call(bash(`${'$('.repeat(200)}true${')'.repeat(200)}`));
+      expect(deep.stdout).toContain('could not check');
+      const pad = `# ${'x'.repeat(70000)}\n`;
+      for (const hidden of [
+        '"abox" approvals approve a1',
+        "a''box approvals approve a1",
+        'ab\\\nox approvals approve a1',
+      ]) {
+        expect(call(bash(pad + hidden)).stdout, hidden).toContain('"deny"');
+      }
+      // the text of a long here-document is still data
+      const doc = call(
+        bash(`cat > docs/big.md <<'EOF'\n${'x'.repeat(70000)}\nabox approvals approve a1\nEOF`),
+      );
+      expect(doc.stdout).toBe('');
+    });
+
     it('refuses writing the policy file with the file tools', () => {
       const r = call({
         tool_name: 'Write',
         tool_input: { file_path: '/home/u/.config/abox/policy.yaml', content: 'version: 1' },
       });
       expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
+      for (const file_path of [
+        '/home/u/.config/abox//policy.yaml',
+        '/home/u/.config/abox/./policy.yaml',
+        '/home/u/.config/abox/x/../policy.yaml',
+        '/Users/u/.config/Abox/policy.yaml',
+      ]) {
+        const r2 = call({
+          tool_name: 'Edit',
+          tool_input: { file_path, old_string: 'a', new_string: 'b' },
+        });
+        expect(r2.stdout, file_path).toContain('"deny"');
+      }
       const other = call({
         tool_name: 'Edit',
         tool_input: { file_path: '/home/u/proj/src/a.ts', old_string: 'a', new_string: 'b' },

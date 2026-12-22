@@ -117,7 +117,8 @@ import {
   defaultProxyAssets,
   ensureProxyImage,
   parseProxyLine,
-  proxyConfigHas,
+  PROXY_CONFIG_READ_MAX,
+  proxyConfigKeys,
   proxyConfigJson,
   type ProxyAssets,
 } from './proxy.js';
@@ -264,6 +265,8 @@ export class DockerProvider implements SandboxProvider {
   private readonly proxyAssets: ProxyAssets | undefined;
   private facts: EngineFacts | undefined;
   private readonly inflight = new Map<string, Promise<PreparedImage>>();
+  /** Snapshots of one sandbox run one after the other (see `snapshot`). */
+  private readonly snapshotQueue = new Map<string, Promise<unknown>>();
 
   constructor(host: HostConnection, opts: DockerProviderOptions = {}) {
     this.engine = opts.kind ?? 'docker';
@@ -468,6 +471,12 @@ export class DockerProvider implements SandboxProvider {
       details.push(`internal networks: ${internalNets}`);
       if (internalNets !== 'work' && this.proxyAssets)
         warnings.push(`Internal networks ${internalNets}`);
+      const oldNets = await this.runningSandboxesWithHostAddress().catch(() => []);
+      if (oldNets.length > 0) {
+        warnings.push(
+          `${oldNets.length === 1 ? 'A running allowlist sandbox' : `${oldNets.length} running allowlist sandboxes`} created by an older version of abox (${oldNets.join(', ')}) still ${oldNets.length === 1 ? 'has' : 'have'} an address on the host in ${oldNets.length === 1 ? 'its' : 'their'} internal network: services of the host listening on all addresses are reachable from ${oldNets.length === 1 ? 'it' : 'them'}, past the proxy. Export what you need, then remove ${oldNets.length === 1 ? 'it' : 'them'} and create new ones (a stopped one cannot be started again).`,
+        );
+      }
       details.push(
         this.instanceId !== undefined
           ? `instance: ${this.instanceId}`
@@ -484,6 +493,25 @@ export class DockerProvider implements SandboxProvider {
       const err = mapEngineError(e, this.socketPath);
       return { ok: false, details: [...details, err.message], warnings };
     }
+  }
+
+  /** Running allowlist sandboxes of this installation whose internal network has a host address. */
+  private async runningSandboxesWithHostAddress(): Promise<string[]> {
+    const items = await this.docker.listContainers({
+      filters: {
+        label: [`${LABEL.managed}=1`, `${LABEL.role}=sandbox`, `${LABEL.networkMode}=allowlist`],
+        status: ['running'],
+      },
+    });
+    const out: string[] = [];
+    for (const i of items) {
+      const id = i.Labels?.[LABEL.id];
+      if (!id || !this.ownsSandbox(i.Labels)) continue;
+      const { host, short } = parseSandboxId(id);
+      if (host !== this.host.host || !isValidShort(short)) continue;
+      if (await this.internalNetworkProblemOf(short).catch(() => undefined)) out.push(id);
+    }
+    return out;
   }
 
   /** Sandbox containers of the engine that belong to another or no instance (or another backend kind's instance). */
@@ -1861,11 +1889,22 @@ export class DockerProvider implements SandboxProvider {
         });
       }
       const pc = this.docker.getContainer(pid);
-      const old = (await getFile(pc, PROXY_CONFIG_PATH, MiB)).data;
+      const read = await getFile(pc, PROXY_CONFIG_PATH, PROXY_CONFIG_READ_MAX);
+      const old = read.data;
       // A proxy of an older abox may lack `clients` or `hostNetworks` in its config, and its runtime
-      // rejects keys it does not know: each is only written for a proxy that already has it.
-      const legacyClients = !proxyConfigHas(old, 'clients');
-      const legacyHosts = !proxyConfigHas(old, 'hostNetworks');
+      // rejects keys it does not know: each is only written for a proxy that already has it. A
+      // config that cannot be read says nothing about its age: change nothing rather than write
+      // one without those checks.
+      const keys = read.truncated ? undefined : proxyConfigKeys(old);
+      if (!keys) {
+        throw new AboxError(
+          'backend_error',
+          `The configuration of the egress proxy of ${id} cannot be read; the network rules were not changed`,
+          { hint: 'Remove and recreate the sandbox with the new rules.' },
+        );
+      }
+      const legacyClients = !keys.has('clients');
+      const legacyHosts = !keys.has('hostNetworks');
       const next = Buffer.from(
         proxyConfigJson(network, {
           clients: legacyClients ? null : await this.proxyClients(internalNetName(short)),
@@ -2301,6 +2340,7 @@ export class DockerProvider implements SandboxProvider {
           if (l[LABEL.snapshotOf] !== id || !this.ownsInstance(l)) continue;
           for (const t of i.RepoTags ?? []) await this.docker.getImage(t).remove().catch(ignore);
         }
+        await this.removeUntaggedSnapshots(id);
       } catch (e) {
         ignore(e);
       }
@@ -3044,6 +3084,55 @@ export class DockerProvider implements SandboxProvider {
   // -------------------------------------------------------------------------
 
   async snapshot(id: SandboxId, name: string): Promise<string> {
+    // One after the other per sandbox: two commits under the same name would both read the same
+    // previous image, and the image of the first would be left without a tag.
+    const before = this.snapshotQueue.get(id) ?? Promise.resolve();
+    const run = before.then(
+      () => this.snapshotNow(id, name),
+      () => this.snapshotNow(id, name),
+    );
+    const tail = run.catch(() => undefined);
+    this.snapshotQueue.set(id, tail);
+    void tail.then(() => {
+      if (this.snapshotQueue.get(id) === tail) this.snapshotQueue.delete(id);
+    });
+    return run;
+  }
+
+  /**
+   * Removes snapshot images of sandbox `id` that lost their tag (a snapshot under the same name
+   * taken by another process at the same time), optionally only those older than `minAgeMs`, so
+   * that an image another process is committing right now is left alone. `replaced` names a
+   * snapshot just taken: an untagged image under its name created in an earlier second lost the
+   * tag to it and goes at once. An image a container still uses cannot be removed and stays.
+   */
+  private async removeUntaggedSnapshots(
+    id: SandboxId,
+    minAgeMs = 0,
+    replaced?: { name: string; created: number },
+  ): Promise<void> {
+    const imgs = await this.docker.listImages({
+      all: true,
+      filters: { label: [`${LABEL.snapshotOf}=${id}`] },
+    });
+    const now = Date.now() / 1000;
+    for (const i of imgs) {
+      const tags = (i.RepoTags ?? []).filter((t) => t !== '<none>:<none>');
+      if (tags.length > 0 || !this.ownsInstance(i.Labels)) continue;
+      const created = i.Created ?? now;
+      const lostTag =
+        replaced !== undefined &&
+        i.Labels?.[LABEL.snapshotName] === replaced.name &&
+        created < replaced.created;
+      if (!lostTag && minAgeMs > 0 && now - created < minAgeMs / 1000) continue;
+      await this.docker
+        .getImage(i.Id)
+        .remove()
+        .catch(() => undefined);
+    }
+  }
+
+  private async snapshotNow(id: SandboxId, name: string): Promise<string> {
     return this.guard(async () => {
       const c = await this.load(id);
       const { short } = this.parseId(id);
@@ -3074,15 +3163,19 @@ export class DockerProvider implements SandboxProvider {
           ...extraChanges,
         ].join('\n'),
       } as unknown as unknown as { repo: string });
-      if (previous !== undefined) {
-        const now = (await this.imageInspect(`${snapshotRepo(short)}:${name}`))?.Id;
+      const taken = await this.imageInspect(`${snapshotRepo(short)}:${name}`);
+      if (previous !== undefined && taken?.Id !== previous) {
         // still in use (the sandbox was restored from it): it goes with the sandbox
-        if (now !== previous)
-          await this.docker
-            .getImage(previous)
-            .remove()
-            .catch(() => undefined);
+        await this.docker
+          .getImage(previous)
+          .remove()
+          .catch(() => undefined);
       }
+      // left over from a snapshot under the same name that another process took at the same time
+      const replaced = taken
+        ? { name, created: Math.floor(Date.parse(taken.Created) / 1000) }
+        : undefined;
+      await this.removeUntaggedSnapshots(id, 10 * 60 * 1000, replaced).catch(() => undefined);
       return `${snapshotRepo(short)}:${name}`;
     });
   }
