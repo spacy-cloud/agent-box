@@ -12,9 +12,14 @@ export function Badge(props: {
   tone: 'neutral' | 'info' | 'ok' | 'warn' | 'danger' | 'strong-danger';
   children: ReactNode;
   title?: string;
+  /** The text is a name or id (agent, tag): keep its case, the capitals of the badge would hide it. */
+  ident?: boolean;
 }) {
   return (
-    <span className={`badge badge-${props.tone}`} title={props.title}>
+    <span
+      className={`badge badge-${props.tone}${props.ident ? ' badge-ident' : ''}`}
+      title={props.title}
+    >
       {props.children}
     </span>
   );
@@ -77,7 +82,7 @@ export function OwnerBadge(props: { owner: string }) {
   if (props.owner === 'human') return <Badge tone="neutral">{t('owner.human')}</Badge>;
   if (props.owner === 'system') return <Badge tone="neutral">{t('owner.system')}</Badge>;
   return (
-    <Badge tone="info" title={safeInline(props.owner, 200)}>
+    <Badge tone="info" ident title={safeInline(props.owner, 200)}>
       {t('owner.agent')}: {safeInline(props.owner.replace(/^agent:/, ''), 80)}
     </Badge>
   );

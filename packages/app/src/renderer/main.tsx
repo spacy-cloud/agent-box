@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { call } from './api';
 import { installStyleNonce } from './csp-nonce';
+import './fonts.css';
 import './styles.css';
 
 installStyleNonce();

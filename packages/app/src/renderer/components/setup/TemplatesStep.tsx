@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useApp } from '../../context';
 import { useQuery } from '../../hooks';
 import { Badge, Banner, ErrorBox, Loading } from '../ui';
@@ -50,12 +50,12 @@ export function TemplatesStep(props: {
     [candidates, suggested],
   );
 
-  // Preselect what the projects point to, once both answers are in.
-  useEffect(() => {
-    if (chosen === null && list.data && scanDone) {
-      setChosen(new Set(candidates.filter((x) => suggested.has(x.name)).map((x) => x.name)));
-    }
-  }, [chosen, list.data, scanDone, candidates, suggested]);
+  // Preselect what the projects point to, once both answers are in. Decided while rendering, not in an effect, and the
+  // list is only shown from then on: otherwise the boxes would first show up unticked and a click in that moment would
+  // start from an empty choice and lose the preselection.
+  if (chosen === null && list.data && scanDone) {
+    setChosen(new Set(candidates.filter((x) => suggested.has(x.name)).map((x) => x.name)));
+  }
 
   const picked = rows.map((r) => r.name).filter((n) => chosen?.has(n));
   const building = props.builds.some((b) => b.status === 'queued' || b.status === 'running');
@@ -79,7 +79,7 @@ export function TemplatesStep(props: {
           {scan.data.truncated ? ` ${t('setup.templates.truncated')}` : ''}
         </p>
       ) : null}
-      {rows.length > 0 ? (
+      {rows.length > 0 && chosen ? (
         <fieldset className="template-pick">
           <legend>{t('setup.templates.choose')}</legend>
           <ul className="plain-list">
@@ -115,7 +115,7 @@ export function TemplatesStep(props: {
           </ul>
         </fieldset>
       ) : null}
-      {rows.length > 0 ? (
+      {rows.length > 0 && chosen ? (
         <div className="actions">
           <button
             type="button"

@@ -450,7 +450,7 @@ function HostLine(props: {
         {plainTags(p.tags).length > 0 ? (
           <span className="tags">
             {plainTags(p.tags).map((tag) => (
-              <Badge key={tag} tone="neutral">
+              <Badge key={tag} tone="neutral" ident>
                 {safeInline(tag, 40)}
               </Badge>
             ))}

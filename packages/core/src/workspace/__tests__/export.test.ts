@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmod,
   cp,
@@ -674,5 +675,175 @@ describe('export: absolute symlinks the project already had', () => {
     await rm(join(ctx.tree, 'link-dir'));
     const r = await run(ctx, 'diff');
     expect(r.files).toMatchObject([{ path: 'link-dir', status: 'deleted', kind: 'symlink' }]);
+  });
+});
+
+describe('mount of a git repository: a new nested .git', () => {
+  it('is reported with a warning, unlike a submodule', async () => {
+    const root = await tmp();
+    const dir = join(root, 'repo');
+    await write(join(dir, 'x.txt'), 'x\n');
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['-C', dir, 'add', 'x.txt']);
+    execFileSync('git', [
+      '-C',
+      dir,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-qm',
+      'i',
+    ]);
+    const r = await prepareWorkspace({
+      ...common,
+      mode: 'mount',
+      source: dir,
+      sandboxDir: join(root, 'sb'),
+    });
+    await write(join(dir, 'src/.git/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, 'src/.git/config'), '[core]\n\tfsmonitor = touch /tmp/never\n');
+    const res = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp'),
+    });
+    expect(res.flagged).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: 'src/.git',
+          reason: expect.stringMatching(/no submodule/),
+        }),
+      ]),
+    );
+    expect(res.warnings.join('\n')).toMatch(/src\/\.git is a \.git inside your project/);
+  });
+});
+
+describe('a git repository directory under another name', () => {
+  it('is reported when the sandbox creates one, not when it was there already', async () => {
+    const root = await tmp();
+    const dir = join(root, 'repo');
+    await write(join(dir, 'x.txt'), 'x\n');
+    // one that the project already has (a test fixture, say)
+    await write(join(dir, 'fixtures/old/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, 'fixtures/old/config'), '[core]\n\tbare = true\n');
+    await write(join(dir, 'fixtures/old/objects/.keep'), '');
+    await write(join(dir, 'fixtures/old/refs/.keep'), '');
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['-C', dir, 'add', '.']);
+    execFileSync('git', [
+      '-C',
+      dir,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      'commit',
+      '-qm',
+      'i',
+    ]);
+    const r = await prepareWorkspace({
+      ...common,
+      mode: 'mount',
+      source: dir,
+      sandboxDir: join(root, 'sb'),
+    });
+    await write(join(dir, 'tools/bare/HEAD'), 'ref: refs/heads/main\n');
+    await write(
+      join(dir, 'tools/bare/config'),
+      '[core]\n\tbare = false\n\tworktree = ..\n\tfsmonitor = touch /tmp/never\n',
+    );
+    await mkdir(join(dir, 'tools/bare/objects'), { recursive: true });
+    await mkdir(join(dir, 'tools/bare/refs'), { recursive: true });
+    const res = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp'),
+    });
+    expect(res.flagged).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: 'tools/bare',
+          reason: expect.stringMatching(/git repository directory/),
+        }),
+      ]),
+    );
+    expect(res.flagged.map((f) => f.path)).not.toContain('fixtures/old');
+    // a worktree's administrative folder: HEAD and commondir here, config, objects, refs there
+    await write(join(dir, 'x/b/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, 'x/b/commondir'), '../common\n');
+    await write(join(dir, 'x/b/config.worktree'), '[core]\n\tfsmonitor = touch /tmp/never\n');
+    await write(join(dir, 'x/common/config'), '[extensions]\n\tworktreeConfig = true\n');
+    await mkdir(join(dir, 'x/common/objects'), { recursive: true });
+    await mkdir(join(dir, 'x/common/refs'), { recursive: true });
+    const res2 = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp2'),
+    });
+    expect(res2.flagged.map((f) => f.path)).toEqual(expect.arrayContaining(['x/b', 'x/common']));
+    expect(res2.flagged.map((f) => f.path)).not.toContain('fixtures/old');
+    expect(res.warnings.join('\n')).toMatch(/tools\/bare holds a git repository directory/);
+  });
+});
+
+describe('mount of a folder that is no git repository', () => {
+  it('reports a .git the sandbox created there, loudly, and does not export it', async () => {
+    const root = await tmp();
+    const dir = join(root, 'plain');
+    await write(join(dir, 'x.txt'), 'x\n');
+    const r = await prepareWorkspace({
+      ...common,
+      mode: 'mount',
+      source: dir,
+      sandboxDir: join(root, 'sb'),
+    });
+    // what a sandbox can do through the writable mount
+    await write(join(dir, '.git/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, '.git/config'), '[core]\n\tfsmonitor = touch /tmp/never\n');
+    await write(join(dir, 'x.txt'), 'y\n');
+    const res = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp'),
+    });
+    expect(res.flagged).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '.git', reason: expect.stringMatching(/^NEW \.git/) }),
+      ]),
+    );
+    expect(res.warnings.join('\n')).toMatch(/created .*\.git.*Delete it/);
+    expect(res.files.map((f) => f.path)).toEqual(['x.txt']);
+  });
+
+  it('says nothing about .git when the sandbox did not create one', async () => {
+    const root = await tmp();
+    const dir = join(root, 'plain');
+    await write(join(dir, 'x.txt'), 'x\n');
+    const r = await prepareWorkspace({
+      ...common,
+      mode: 'mount',
+      source: dir,
+      sandboxDir: join(root, 'sb'),
+    });
+    await write(join(dir, 'x.txt'), 'y\n');
+    const res = await exportWorkspace({
+      record: r.record,
+      provider: new FakeProvider(dir),
+      sandboxId: SB,
+      format: 'diff',
+      tmpDir: join(root, 'export-tmp'),
+    });
+    expect(res.flagged.some((f) => f.path === '.git' || f.path.startsWith('.git/'))).toBe(false);
   });
 });

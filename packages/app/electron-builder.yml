@@ -19,7 +19,26 @@ files:
   - '!**/node_modules/**/*.{ts,d.ts,markdown}'
   # Markdown of dependencies is documentation, except the built-in skills of @abox/core (SKILL.md)
   - '!**/node_modules/**/!(SKILL).md'
+# The fonts of the spacy.cloud style framework are bundled into the renderer; their licence (SIL OFL 1.1) travels
+# with every copy.
+extraResources:
+  - from: src/renderer/fonts
+    to: licenses/fonts
+    filter: ['OFL.md', 'OFL-1.1.txt']
 asar: true
+# Electron fuses, flipped in the packaged binary. Off: NODE_OPTIONS, so a variable in the environment
+# cannot make the app load other code; the app only loads its code from the asar archive, whose
+# integrity is checked where Electron supports it (not on Linux). On, on purpose:
+# - runAsNode: the ssh passphrase helper runs this binary as plain Node (ELECTRON_RUN_AS_NODE);
+# - nodeCliInspectArguments: the AppImage smoke test (scripts/smoke-appimage.mjs) drives the app through
+#   Playwright, which starts it with --inspect. Turning it off would leave the package untestable, and a
+#   process that can start the app with arguments can also start it with ELECTRON_RUN_AS_NODE.
+electronFuses:
+  runAsNode: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: true
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
 # native addons cannot be dlopen()ed from inside the archive
 asarUnpack:
   - '**/node_modules/node-pty/build/Release/*.node'

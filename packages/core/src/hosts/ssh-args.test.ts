@@ -1,4 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -7,6 +15,7 @@ import type { HostProfile, PortForward } from './model.js';
 import {
   buildSshArgs,
   controlPathFits,
+  ensureHardenedConfig,
   hostsEnvFromPaths,
   portForwardArgs,
   sshSessionArgs,
@@ -358,5 +367,22 @@ describe('local environment variables stay local', () => {
     writeFileSync(bare, `Match all\nInclude ${userConf}\n`);
     const ctl = await run('ssh', ['-G', '-F', bare, '--', 'vps']);
     expect(ctl.stdout).toMatch(/^sendenv SECRET_TOKEN$/m);
+  });
+});
+
+describe('ensureHardenedConfig: a file under the expected name is taken only when it is ours and unchanged', () => {
+  it('replaces a planted or loosened config with the generated one', () => {
+    const e: HostsEnv = { ...env, runtimeDir: join(root, 'run-planted') };
+    const path = ensureHardenedConfig(e, 'batch');
+    const good = readFileSync(path, 'utf8');
+    // someone else's content under the same name
+    writeFileSync(path, 'Host *\n  ProxyCommand touch /tmp/never\n');
+    expect(ensureHardenedConfig(e, 'batch')).toBe(path);
+    expect(readFileSync(path, 'utf8')).toBe(good);
+    // the right content, but readable by others
+    chmodSync(path, 0o644);
+    ensureHardenedConfig(e, 'batch');
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readdirSync(join(e.runtimeDir, 'ssh'))).toHaveLength(1);
   });
 });

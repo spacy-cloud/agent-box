@@ -377,18 +377,86 @@ async function doExport(
   // 4. .git-like entries and skipped items ----------------------------------------
   for (const g of snap.walk.gitEntries) {
     if (g === '.git') {
-      if (live) continue; // verified through the marker above
+      if (live && record.gitMarker) continue; // verified through the marker above
+      if (live) {
+        // A mount of a folder that was no git repository: the sandbox created this .git in your
+        // project. git on the host (a shell prompt, an editor) reads its config and runs what it says.
+        flagged.push({
+          path: '.git',
+          reason:
+            'NEW .git created by the sandbox in your project folder (it was not a git repository): delete it before you run git there, git would run what its config and hooks say',
+        });
+        warnings.push(
+          `the sandbox created ${join(treeRoot, '.git')}; it was not there when the sandbox was created. Delete it before you use git in that folder.`,
+        );
+      }
       flagged.push(...(await scanSandboxGitDir(join(treeRoot, '.git'))));
       continue;
     }
-    flagged.push({
-      path: g,
-      reason: 'nested .git-like entry in the sandbox tree (ignored, not exported)',
-    });
+    const parent = g.endsWith('/.git') ? g.slice(0, -'/.git'.length) : undefined;
+    if (live && parent !== undefined && !gitlinks.includes(parent)) {
+      // In a mount the sandbox writes straight into the project: git on the host treats this
+      // folder as a repository of its own and runs what its config and hooks say.
+      flagged.push({
+        path: g,
+        reason:
+          'a .git inside your project folder that is no submodule: if you did not put it there, delete it before you run git in that folder, git would run what its config and hooks say',
+      });
+      warnings.push(
+        `${join(treeRoot, g)} is a .git inside your project folder that is no submodule. If the sandbox created it, delete it before you use git in ${join(treeRoot, parent)}.`,
+      );
+    } else {
+      flagged.push({
+        path: g,
+        reason: 'nested .git-like entry in the sandbox tree (ignored, not exported)',
+      });
+    }
     if (g.endsWith('/.git')) flagged.push(...(await scanSandboxGitDir(join(treeRoot, g), g)));
   }
   for (const s of skipped) {
     if (s.reason.startsWith('symlink named')) flagged.push({ path: s.path, reason: s.reason });
+  }
+  // A git repository under another name: git run in that folder, or with it as its directory,
+  // reads its config and runs what it says. As git sees it, a folder is one with HEAD and a
+  // `commondir` file (a worktree's administrative folder: config, objects and refs are where
+  // commondir points, `config.worktree` is read too), or with config, objects/ and refs/ (also
+  // the folder a commondir points to). Reported when the sandbox added or changed one of its parts.
+  const PARTS = ['HEAD', 'commondir', 'config', 'config.worktree'];
+  const repoDirs = new Set<string>();
+  for (const p of sandboxEntries.keys()) {
+    const slash = p.lastIndexOf('/');
+    if (PARTS.includes(p.slice(slash + 1))) repoDirs.add(slash < 0 ? '' : p.slice(0, slash));
+  }
+  for (const d of repoDirs) {
+    const at = (name: string): string => (d === '' ? name : `${d}/${name}`);
+    const isDir = async (name: string): Promise<boolean> => {
+      const prefix = `${at(name)}/`;
+      for (const k of sandboxEntries.keys()) if (k.startsWith(prefix)) return true;
+      try {
+        return (await lstat(join(treeRoot, at(name)))).isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    const has = (name: string): boolean => sandboxEntries.has(at(name));
+    const repo =
+      (has('HEAD') && has('commondir')) ||
+      (has('config') && (await isDir('objects')) && (await isDir('refs')));
+    if (!repo) continue;
+    const changed = PARTS.some((name) => {
+      const x = sandboxEntries.get(at(name));
+      return x !== undefined && baseEntries.get(at(name))?.oid !== x.oid;
+    });
+    if (!changed) continue;
+    const where = d === '' ? 'the top of your project folder' : d;
+    flagged.push({
+      path: d === '' ? 'HEAD' : d,
+      reason:
+        'a git repository directory (HEAD with commondir, or config with objects and refs) without the name .git: git run in or with it reads its config and runs what it says',
+    });
+    warnings.push(
+      `${where} holds a git repository directory (HEAD with commondir, or config with objects and refs). If the sandbox created it, delete it before you run git there or point git at it.`,
+    );
   }
 
   // 5. compute changes -----------------------------------------------------------

@@ -25,7 +25,8 @@
 // another origin that points its own name at 127.0.0.1 (DNS rebinding) sends a different Host and
 // gets a 403 instead of reaching the dev server. Traffic that does not start like HTTP (TLS, other
 // protocols) is passed on untouched. This guards against browsers; it is not authentication, and
-// any local process can still connect.
+// any local process can still connect. Only the first request head of a connection is checked: a
+// browser never reuses a connection for another host name, so the rest of it carries the same Host.
 
 /* global process, console, Buffer, setTimeout, clearTimeout, setInterval, clearInterval */
 

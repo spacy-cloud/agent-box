@@ -303,6 +303,47 @@ describe('files', () => {
     expect(actions.some((e) => e.action === 'sandbox.copy')).toBe(false);
   });
 
+  it('export to a terminal shows control characters escaped, a pipe gets the exact patch', async () => {
+    await run(t, ['exec', id, '--', 'sh', '-c', "printf 'a\\033]0;title\\007b\\n' > esc.txt"]);
+    const term = await run(t, ['export', id, '--format', 'diff'], { ttyOut: true });
+    expect(term.code, term.stderr).toBe(0);
+    expect(term.stdout).toContain('+a\\x1b]0;title\\x07b');
+    expect(term.stdout).not.toContain('\u001b');
+    expect(term.stderr).toContain('control characters in the changes are shown escaped');
+    const pipe = await run(t, ['export', id, '--format', 'diff']);
+    expect(pipe.stdout).toContain('+a\u001b]0;title\u0007b');
+    await run(t, ['exec', id, '--', 'rm', 'esc.txt']);
+  });
+
+  it('JSON output escapes DEL, C1 controls, bidi and zero-width characters and keeps the value', async () => {
+    const evil =
+      'A\u009b2J\u009d0;x\u009cB\u007fC\u202eD\u2066E\u2069F\u200bG\u061cH\ufeffI\u2028J\u2060K\u180eL\u{e0041}M';
+    await run(t, [
+      'exec',
+      id,
+      '--',
+      'node',
+      '-e',
+      `require('fs').writeFileSync('evil.txt', ${JSON.stringify(evil)} + '\\n')`,
+    ]);
+    const r = await run(t, ['export', id, '--format', 'diff', '--json'], { ttyOut: true });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).not.toMatch(
+      // eslint-disable-next-line no-control-regex
+      /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\u{e0000}-\u{e007f}]/u,
+    );
+    expect(String(r.json.data.content)).toContain(`+${evil}`);
+    // the audit log as JSON lines, with the command that wrote the file
+    const audit = await run(t, ['audit', '--jsonl', '--limit', '50'], { ttyOut: true });
+    expect(audit.code, audit.stderr).toBe(0);
+    expect(audit.stdout).toContain('\\u009b2J');
+    expect(audit.stdout).not.toMatch(
+      // eslint-disable-next-line no-control-regex
+      /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\u{e0000}-\u{e007f}]/u,
+    );
+    await run(t, ['exec', id, '--', 'rm', 'evil.txt']);
+  });
+
   it('validates cp arguments', async () => {
     const both = await run(t, ['cp', `${id}:/a`, `${id}:/b`, '--json']);
     expect(both.code).toBe(2);

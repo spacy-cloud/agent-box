@@ -117,12 +117,21 @@ import {
   defaultProxyAssets,
   ensureProxyImage,
   parseProxyLine,
+  PROXY_CONFIG_READ_MAX,
+  proxyConfigKeys,
   proxyConfigJson,
   type ProxyAssets,
 } from './proxy.js';
+import { limitEngineResponses } from './response-limit.js';
 import { usageFromEngineStats } from './stats.js';
 import type { EngineStats } from './stats.js';
 import { extractArchiveSafe, packHostPath, tarFromEntries, tarEntries } from './tar.js';
+import {
+  INTERNAL_NETWORK_OPTIONS,
+  type NetworkInspectLike,
+  dockerDnsLeakVersion,
+  internalNetworkProblem,
+} from './internal-net.js';
 
 const MiB = 1024 * 1024;
 const DEFAULT_MAX_OUTPUT = 16 * MiB;
@@ -256,6 +265,8 @@ export class DockerProvider implements SandboxProvider {
   private readonly proxyAssets: ProxyAssets | undefined;
   private facts: EngineFacts | undefined;
   private readonly inflight = new Map<string, Promise<PreparedImage>>();
+  /** Snapshots of one sandbox run one after the other (see `snapshot`). */
+  private readonly snapshotQueue = new Map<string, Promise<unknown>>();
 
   constructor(host: HostConnection, opts: DockerProviderOptions = {}) {
     this.engine = opts.kind ?? 'docker';
@@ -270,6 +281,8 @@ export class DockerProvider implements SandboxProvider {
     this.instanceId = opts.instanceId;
     this.socketPath = opts.socketPath ?? host.engineSocket ?? defaultSocketPath(this.engine);
     this.docker = opts.docker ?? new Docker({ socketPath: this.socketPath });
+    // A remote engine is another machine: what it answers is read into memory only up to a limit.
+    if (host.kind === 'ssh' && opts.docker === undefined) limitEngineResponses(this.docker);
     this.proxyAssets = opts.proxy === false ? undefined : (opts.proxy ?? defaultProxyAssets);
     if (!isValidHost(host.host))
       throw new AboxError('invalid_input', `Invalid host id: ${host.host}`);
@@ -440,6 +453,11 @@ export class DockerProvider implements SandboxProvider {
           `The ${this.engine} daemon is rootful: access to its socket (e.g. membership of the docker group) is root-equivalent on the host. Prefer a rootless engine.`,
         );
       }
+      if (this.engine === 'docker' && dockerDnsLeakVersion(f.version)) {
+        warnings.push(
+          `Docker ${f.version} forwards DNS from internal networks to outside resolvers (CVE-2024-29018): network mode "allowlist" is refused; update to 26.0.0 or later`,
+        );
+      }
       if (!f.diskQuota) {
         advise(
           `The storage driver (${f.storageDriver}${f.backingFs ? ` on ${f.backingFs}` : ''}) has no disk quota: resources.disk cannot be enforced`,
@@ -449,7 +467,16 @@ export class DockerProvider implements SandboxProvider {
         warnings.push(
           'Egress proxy runtime not available: network mode "allowlist" is unsupported',
         );
-      details.push(`internal networks: ${await this.probeInternalNetwork()}`);
+      const internalNets = await this.probeInternalNetwork();
+      details.push(`internal networks: ${internalNets}`);
+      if (internalNets !== 'work' && this.proxyAssets)
+        warnings.push(`Internal networks ${internalNets}`);
+      const oldNets = await this.runningSandboxesWithHostAddress().catch(() => []);
+      if (oldNets.length > 0) {
+        warnings.push(
+          `${oldNets.length === 1 ? 'A running allowlist sandbox' : `${oldNets.length} running allowlist sandboxes`} created by an older version of abox (${oldNets.join(', ')}) still ${oldNets.length === 1 ? 'has' : 'have'} an address on the host in ${oldNets.length === 1 ? 'its' : 'their'} internal network: services of the host listening on all addresses are reachable from ${oldNets.length === 1 ? 'it' : 'them'}, past the proxy. Export what you need, then remove ${oldNets.length === 1 ? 'it' : 'them'} and create new ones (a stopped one cannot be started again).`,
+        );
+      }
       details.push(
         this.instanceId !== undefined
           ? `instance: ${this.instanceId}`
@@ -468,6 +495,25 @@ export class DockerProvider implements SandboxProvider {
     }
   }
 
+  /** Running allowlist sandboxes of this installation whose internal network has a host address. */
+  private async runningSandboxesWithHostAddress(): Promise<string[]> {
+    const items = await this.docker.listContainers({
+      filters: {
+        label: [`${LABEL.managed}=1`, `${LABEL.role}=sandbox`, `${LABEL.networkMode}=allowlist`],
+        status: ['running'],
+      },
+    });
+    const out: string[] = [];
+    for (const i of items) {
+      const id = i.Labels?.[LABEL.id];
+      if (!id || !this.ownsSandbox(i.Labels)) continue;
+      const { host, short } = parseSandboxId(id);
+      if (host !== this.host.host || !isValidShort(short)) continue;
+      if (await this.internalNetworkProblemOf(short).catch(() => undefined)) out.push(id);
+    }
+    return out;
+  }
+
   /** Sandbox containers of the engine that belong to another or no instance (or another backend kind's instance). */
   private async countForeignSandboxes(): Promise<number> {
     const items = await this.docker.listContainers({
@@ -484,10 +530,17 @@ export class DockerProvider implements SandboxProvider {
         Name: name,
         Driver: 'bridge',
         Internal: true,
+        Options: { ...INTERNAL_NETWORK_OPTIONS },
         Labels: { [LABEL.managed]: '1', [LABEL.role]: 'probe', ...this.extra },
       });
-      await n.remove();
-      return 'work';
+      let problem: string | undefined;
+      try {
+        const f = await this.engineFacts();
+        problem = internalNetworkProblem(this.engine, f.rootless, await n.inspect());
+      } finally {
+        await n.remove();
+      }
+      return problem ? `work, but allowlist mode is refused: ${problem}` : 'work';
     } catch (e) {
       return `do NOT work (${mapEngineError(e).message}); allowlist mode will fail`;
     }
@@ -792,6 +845,28 @@ export class DockerProvider implements SandboxProvider {
       });
     }
     return { host, short };
+  }
+
+  /** Tail of the operations per sandbox that must not overlap (see `serial`). */
+  private readonly serials = new Map<string, Promise<unknown>>();
+
+  /**
+   * Runs `fn` after every earlier `serial` call for the same sandbox has settled. Used so that a
+   * sandbox does not start while a file is written into it as root (stopped sandboxes): the path
+   * check before such a write only holds while nothing inside can change the tree. Per process.
+   */
+  private serial<T>(id: SandboxId, fn: () => Promise<T>): Promise<T> {
+    const prev = this.serials.get(id) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.serials.set(id, tail);
+    void tail.then(() => {
+      if (this.serials.get(id) === tail) this.serials.delete(id);
+    });
+    return run;
   }
 
   private async load(id: SandboxId): Promise<Docker.ContainerInspectInfo> {
@@ -1648,14 +1723,24 @@ export class DockerProvider implements SandboxProvider {
       [LABEL.owner]: spec.owner,
       ...this.containerExtra,
     };
+    const facts = await this.engineFacts();
+    if (this.engine === 'docker' && dockerDnsLeakVersion(facts.version)) {
+      throw new AboxError(
+        'unsupported',
+        `Docker ${facts.version} forwards DNS queries from internal networks to outside resolvers (CVE-2024-29018): network mode "allowlist" needs Docker 26.0.0, 25.0.5 or 23.0.11 or later`,
+      );
+    }
     const net = await this.docker.createNetwork({
       Name: intName,
       Driver: 'bridge',
       Internal: true,
       CheckDuplicate: true,
+      Options: { ...INTERNAL_NETWORK_OPTIONS },
       Labels: { ...labels, [LABEL.role]: 'network' },
     });
     cleanup.push(() => net.remove());
+    const problem = internalNetworkProblem(this.engine, facts.rootless, await net.inspect());
+    if (problem) throw new AboxError('unsupported', `Network mode "allowlist" refused: ${problem}`);
 
     const proxyOpts: Record<string, unknown> = {
       name: proxyName(short),
@@ -1679,6 +1764,11 @@ export class DockerProvider implements SandboxProvider {
         Init: true,
         IpcMode: 'private',
         RestartPolicy: { Name: 'no' },
+        // The proxy logs every request: bounded on disk, and below the read limit of an engine
+        // response, so `docker logs` of a busy proxy stays readable.
+        ...(this.engine === 'docker'
+          ? { LogConfig: { Type: 'json-file', Config: { 'max-size': '8m', 'max-file': '3' } } }
+          : {}),
       },
       NetworkingConfig: { EndpointsConfig: { [intName]: { Aliases: [PROXY_ALIAS] } } },
     };
@@ -1689,9 +1779,35 @@ export class DockerProvider implements SandboxProvider {
     await this.docker.getNetwork(EGRESS_NETWORK).connect({ Container: created.id });
 
     // Config contains secret header values: placed as a file before start, never env/labels.
-    await this.writeProxyConfig(created.id, Buffer.from(proxyConfigJson(spec.network)));
+    await this.writeProxyConfig(
+      created.id,
+      Buffer.from(
+        proxyConfigJson(spec.network, {
+          clients: await this.proxyClients(intName),
+          hostNetworks: this.proxyHostNetworks(),
+        }),
+      ),
+    );
     await this.startProxy(created.id);
     return { network: intName, proxyId: created.id };
+  }
+
+  /**
+   * Addresses and on-link prefixes of the machine the proxy's traffic leaves through,
+   * blocked by the proxy like private ranges. Only known for a local engine: a remote
+   * engine's interfaces are not visible from here.
+   */
+  private proxyHostNetworks(): string[] {
+    if (this.remote) return [];
+    return this.proxyAssets?.hostNetworks?.() ?? [];
+  }
+
+  /** The subnets of a sandbox's internal network: the only clients its proxy serves. */
+  private async proxyClients(network: string): Promise<string[]> {
+    const info = (await this.docker.getNetwork(network).inspect()) as {
+      IPAM?: { Config?: Array<{ Subnet?: string }> | null };
+    };
+    return (info.IPAM?.Config ?? []).map((c) => c.Subnet ?? '').filter((x) => x !== '');
   }
 
   /** Does the proxy's current config contain header injections (i.e. does it generate a CA)? */
@@ -1773,8 +1889,28 @@ export class DockerProvider implements SandboxProvider {
         });
       }
       const pc = this.docker.getContainer(pid);
-      const old = (await getFile(pc, PROXY_CONFIG_PATH, MiB)).data;
-      const next = Buffer.from(proxyConfigJson(network));
+      const read = await getFile(pc, PROXY_CONFIG_PATH, PROXY_CONFIG_READ_MAX);
+      const old = read.data;
+      // A proxy of an older abox may lack `clients` or `hostNetworks` in its config, and its runtime
+      // rejects keys it does not know: each is only written for a proxy that already has it. A
+      // config that cannot be read says nothing about its age: change nothing rather than write
+      // one without those checks.
+      const keys = read.truncated ? undefined : proxyConfigKeys(old);
+      if (!keys) {
+        throw new AboxError(
+          'backend_error',
+          `The configuration of the egress proxy of ${id} cannot be read; the network rules were not changed`,
+          { hint: 'Remove and recreate the sandbox with the new rules.' },
+        );
+      }
+      const legacyClients = !keys.has('clients');
+      const legacyHosts = !keys.has('hostNetworks');
+      const next = Buffer.from(
+        proxyConfigJson(network, {
+          clients: legacyClients ? null : await this.proxyClients(internalNetName(short)),
+          hostNetworks: legacyHosts ? null : this.proxyHostNetworks(),
+        }),
+      );
       await this.writeProxyConfig(pid, next);
       if (!(await pc.inspect()).State.Running) return; // `start` brings it up with the new config
       try {
@@ -1804,15 +1940,23 @@ export class DockerProvider implements SandboxProvider {
     const pc = this.docker.getContainer(proxyId);
     const info = await pc.inspect();
     if (info.State.Running) return false;
-    const readyCount = (log: string): number =>
-      log.split('\n').filter((l) => parseProxyLine(l)?.event === 'ready').length;
-    // Logs survive restarts: wait for one more ready line than before this start.
-    const before = readyCount(await this.readLogs(proxyId));
+    // Logs survive restarts: only a ready line of this start counts. Only the log since this start
+    // is read, so a long log (the proxy logs every request) is never read whole.
     await pc.start();
+    const startedMs = Date.parse((await pc.inspect()).State.StartedAt ?? '');
+    const known = Number.isFinite(startedMs);
+    const readyNow = (log: string): boolean =>
+      log.split('\n').some((l) => {
+        const o = parseProxyLine(l);
+        return o?.event === 'ready' && (!known || (typeof o.ts === 'number' && o.ts >= startedMs));
+      });
     const deadline = Date.now() + timeoutMs;
     for (;;) {
-      const logs = await this.readLogs(proxyId);
-      if (readyCount(logs) > before) return true;
+      const logs = await this.readLogs(
+        proxyId,
+        known ? { since: Math.floor(startedMs / 1000) } : { tail: 200 },
+      );
+      if (readyNow(logs)) return true;
       const st = (await pc.inspect()).State;
       if (!st.Running) {
         throw new AboxError(
@@ -1911,40 +2055,68 @@ export class DockerProvider implements SandboxProvider {
   }
 
   async start(id: SandboxId): Promise<void> {
-    return this.guard(async () => {
-      const c = await this.load(id);
-      const labels = c.Config.Labels ?? {};
-      // The deadline may have been moved after creation (`extendExpiry`): labels cannot say.
-      const expires = await effectiveExpiresAt(this.docker.getContainer(c.Id), labels);
-      if (expires > 0 && expires <= Date.now()) {
-        // (no sidecar and secrets for a sandbox that will never run again)
-        if (labels[LABEL.networkMode] === 'allowlist')
-          await this.removeProxyInfrastructure(id, this.parseId(id).short).catch(() => undefined);
-        throw new AboxError('conflict', `Sandbox ${id} has expired and cannot be started`, {
-          hint: 'Remove it (`abox gc` / `abox rm`) and create a new one.',
+    return this.guard(() => this.serial(id, () => this.startNow(id)));
+  }
+
+  private async startNow(id: SandboxId): Promise<void> {
+    const c = await this.load(id);
+    const labels = c.Config.Labels ?? {};
+    // The deadline may have been moved after creation (`extendExpiry`): labels cannot say.
+    const expires = await effectiveExpiresAt(this.docker.getContainer(c.Id), labels);
+    if (expires > 0 && expires <= Date.now()) {
+      // (no sidecar and secrets for a sandbox that will never run again)
+      if (labels[LABEL.networkMode] === 'allowlist')
+        await this.removeProxyInfrastructure(id, this.parseId(id).short).catch(() => undefined);
+      throw new AboxError('conflict', `Sandbox ${id} has expired and cannot be started`, {
+        hint: 'Remove it (`abox gc` / `abox rm`) and create a new one.',
+      });
+    }
+    const { short } = this.parseId(id);
+    if (labels[LABEL.networkMode] === 'allowlist' && !c.State.Running) {
+      // A sandbox created before the internal network lost its host address keeps the old network.
+      const problem = await this.internalNetworkProblemOf(short);
+      if (problem) {
+        throw new AboxError(
+          'unsupported',
+          `Sandbox ${id} was created by an older version of abox and its internal network still has an address on the host (${problem})`,
+          {
+            hint: 'Export what you need (`abox export`), remove the sandbox and create a new one: a new sandbox gets a network without host address.',
+          },
+        );
+      }
+    }
+    if (labels[LABEL.networkMode] === 'allowlist') {
+      const pid = await this.proxyContainerId(short);
+      if (!pid)
+        throw new AboxError('backend_error', `Egress proxy of ${id} is missing`, {
+          hint: 'Remove and recreate the sandbox.',
         });
-      }
-      const { short } = this.parseId(id);
-      if (labels[LABEL.networkMode] === 'allowlist') {
-        const pid = await this.proxyContainerId(short);
-        if (!pid)
-          throw new AboxError('backend_error', `Egress proxy of ${id} is missing`, {
-            hint: 'Remove and recreate the sandbox.',
-          });
-        const restarted = await this.startProxy(pid);
-        // A restarted proxy generates a new CA.
-        // (`updateNetwork` may have removed the injections: then there is no CA to install.)
-        if (restarted && labels['abox.injections'] === '1' && (await this.proxyInjects(pid)))
-          await this.installCa(pid, c.Id);
-      }
-      if (c.State.Running) return;
-      try {
-        await this.docker.getContainer(c.Id).start();
-      } catch (e) {
-        if (statusOf(e) !== 304) throw e;
-      }
-      if (labels[LABEL.tmpFiles] === '1') await this.restoreTmpFiles(c.Id);
-    });
+      const restarted = await this.startProxy(pid);
+      // A restarted proxy generates a new CA.
+      // (`updateNetwork` may have removed the injections: then there is no CA to install.)
+      if (restarted && labels['abox.injections'] === '1' && (await this.proxyInjects(pid)))
+        await this.installCa(pid, c.Id);
+    }
+    if (c.State.Running) return;
+    try {
+      await this.docker.getContainer(c.Id).start();
+    } catch (e) {
+      if (statusOf(e) !== 304) throw e;
+    }
+    if (labels[LABEL.tmpFiles] === '1') await this.restoreTmpFiles(c.Id);
+  }
+
+  /** Why the internal network of an allowlist sandbox is not acceptable, if it is not. */
+  private async internalNetworkProblemOf(short: string): Promise<string | undefined> {
+    let info: unknown;
+    try {
+      info = await this.docker.getNetwork(internalNetName(short)).inspect();
+    } catch (e) {
+      if (statusOf(e) === 404) return undefined; // the proxy check below reports a broken sandbox
+      throw e;
+    }
+    const facts = await this.engineFacts();
+    return internalNetworkProblem(this.engine, facts.rootless, info as NetworkInspectLike);
   }
 
   /**
@@ -2168,6 +2340,7 @@ export class DockerProvider implements SandboxProvider {
           if (l[LABEL.snapshotOf] !== id || !this.ownsInstance(l)) continue;
           for (const t of i.RepoTags ?? []) await this.docker.getImage(t).remove().catch(ignore);
         }
+        await this.removeUntaggedSnapshots(id);
       } catch (e) {
         ignore(e);
       }
@@ -2569,14 +2742,22 @@ export class DockerProvider implements SandboxProvider {
         await this.copyInExec(c, tmpfs, hostPath, dest, { uid, gid });
         return;
       }
-      const ct = this.docker.getContainer(c.Id);
-      await assertStoppedWriteAllowed(ct, dest, uid);
-      await mkdirP(ct, dir, uid, gid);
-      await putArchiveStream(
-        ct,
-        packHostPath(path.resolve(hostPath), path.posix.basename(dest), { uid, gid }),
-        dir,
-      );
+      // Stopped: the engine writes as root. No start may come between the path check and the write.
+      await this.serial(id, async () => {
+        const now = await this.load(id);
+        if (now.State.Running) {
+          await this.copyInExec(now, tmpfs, hostPath, dest, { uid, gid });
+          return;
+        }
+        const ct = this.docker.getContainer(now.Id);
+        await assertStoppedWriteAllowed(ct, dest, uid);
+        await mkdirP(ct, dir, uid, gid);
+        await putArchiveStream(
+          ct,
+          packHostPath(path.resolve(hostPath), path.posix.basename(dest), { uid, gid }),
+          dir,
+        );
+      });
     });
   }
 
@@ -2738,9 +2919,17 @@ export class DockerProvider implements SandboxProvider {
         await this.writeFileAsUser(c, p, data, mode & 0o777, { uid, gid });
         return;
       }
-      const ct = this.docker.getContainer(c.Id);
-      await assertStoppedWriteAllowed(ct, p, uid);
-      await putFile(ct, p, data, { mode: mode & 0o777, uid, gid });
+      // Stopped: the engine writes as root. No start may come between the path check and the write.
+      await this.serial(id, async () => {
+        const now = await this.load(id);
+        if (now.State.Running) {
+          await this.writeFileAsUser(now, p, data, mode & 0o777, { uid, gid });
+          return;
+        }
+        const ct = this.docker.getContainer(now.Id);
+        await assertStoppedWriteAllowed(ct, p, uid);
+        await putFile(ct, p, data, { mode: mode & 0o777, uid, gid });
+      });
     });
   }
 
@@ -2895,6 +3084,55 @@ export class DockerProvider implements SandboxProvider {
   // -------------------------------------------------------------------------
 
   async snapshot(id: SandboxId, name: string): Promise<string> {
+    // One after the other per sandbox: two commits under the same name would both read the same
+    // previous image, and the image of the first would be left without a tag.
+    const before = this.snapshotQueue.get(id) ?? Promise.resolve();
+    const run = before.then(
+      () => this.snapshotNow(id, name),
+      () => this.snapshotNow(id, name),
+    );
+    const tail = run.catch(() => undefined);
+    this.snapshotQueue.set(id, tail);
+    void tail.then(() => {
+      if (this.snapshotQueue.get(id) === tail) this.snapshotQueue.delete(id);
+    });
+    return run;
+  }
+
+  /**
+   * Removes snapshot images of sandbox `id` that lost their tag (a snapshot under the same name
+   * taken by another process at the same time), optionally only those older than `minAgeMs`, so
+   * that an image another process is committing right now is left alone. `replaced` names a
+   * snapshot just taken: an untagged image under its name created in an earlier second lost the
+   * tag to it and goes at once. An image a container still uses cannot be removed and stays.
+   */
+  private async removeUntaggedSnapshots(
+    id: SandboxId,
+    minAgeMs = 0,
+    replaced?: { name: string; created: number },
+  ): Promise<void> {
+    const imgs = await this.docker.listImages({
+      all: true,
+      filters: { label: [`${LABEL.snapshotOf}=${id}`] },
+    });
+    const now = Date.now() / 1000;
+    for (const i of imgs) {
+      const tags = (i.RepoTags ?? []).filter((t) => t !== '<none>:<none>');
+      if (tags.length > 0 || !this.ownsInstance(i.Labels)) continue;
+      const created = i.Created ?? now;
+      const lostTag =
+        replaced !== undefined &&
+        i.Labels?.[LABEL.snapshotName] === replaced.name &&
+        created < replaced.created;
+      if (!lostTag && minAgeMs > 0 && now - created < minAgeMs / 1000) continue;
+      await this.docker
+        .getImage(i.Id)
+        .remove()
+        .catch(() => undefined);
+    }
+  }
+
+  private async snapshotNow(id: SandboxId, name: string): Promise<string> {
     return this.guard(async () => {
       const c = await this.load(id);
       const { short } = this.parseId(id);
@@ -2910,6 +3148,8 @@ export class DockerProvider implements SandboxProvider {
       const extraChanges = Object.entries(this.extra).map(
         ([k, v]) => `LABEL ${k}=${JSON.stringify(v)}`,
       );
+      // A snapshot under a name that exists replaces it: the old image would be left untagged.
+      const previous = (await this.imageInspect(`${snapshotRepo(short)}:${name}`))?.Id;
       await this.docker.getContainer(c.Id).commit({
         repo: snapshotRepo(short),
         tag: name,
@@ -2923,6 +3163,19 @@ export class DockerProvider implements SandboxProvider {
           ...extraChanges,
         ].join('\n'),
       } as unknown as unknown as { repo: string });
+      const taken = await this.imageInspect(`${snapshotRepo(short)}:${name}`);
+      if (previous !== undefined && taken?.Id !== previous) {
+        // still in use (the sandbox was restored from it): it goes with the sandbox
+        await this.docker
+          .getImage(previous)
+          .remove()
+          .catch(() => undefined);
+      }
+      // left over from a snapshot under the same name that another process took at the same time
+      const replaced = taken
+        ? { name, created: Math.floor(Date.parse(taken.Created) / 1000) }
+        : undefined;
+      await this.removeUntaggedSnapshots(id, 10 * 60 * 1000, replaced).catch(() => undefined);
       return `${snapshotRepo(short)}:${name}`;
     });
   }

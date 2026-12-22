@@ -105,6 +105,38 @@ describe('config handling', () => {
   });
 });
 
+describe('clients outside the sandbox network', () => {
+  it('closes connections from addresses outside `clients`, before any request is read', async () => {
+    const p = await proxy({
+      clients: ['10.200.0.0/16'],
+      allow: ['upstream.test:' + tlsServer.port],
+      privateExceptions: ['127.0.0.1/32'],
+    });
+    const r = await connectThroughProxy(p.port, `upstream.test:${tlsServer.port}`).then(
+      (x) => x.status,
+      () => 0,
+    );
+    expect(r).toBe(0);
+    expect(p.events().some((e) => e.event === 'request')).toBe(false);
+    expect(
+      p
+        .events()
+        .some((e) => e.event === 'warn' && /outside the sandbox network/.test(String(e.message))),
+    ).toBe(true);
+  });
+
+  it('serves a client inside `clients`', async () => {
+    const p = await proxy({
+      clients: ['127.0.0.0/8'],
+      allow: ['upstream.test:' + tlsServer.port],
+      privateExceptions: ['127.0.0.1/32'],
+    });
+    const r = await connectThroughProxy(p.port, `upstream.test:${tlsServer.port}`);
+    r.socket.destroy();
+    expect(r.status).toBe(200);
+  });
+});
+
 describe('CONNECT tunnelling', () => {
   it('tunnels an allowed host to the checked address (name is not resolvable)', async () => {
     const p = await proxy({
@@ -214,6 +246,21 @@ describe('CONNECT tunnelling', () => {
       'blocked address',
     );
     expect(tlsServer.seen.length).toBe(before);
+  });
+
+  it('refuses public addresses of the host listed in hostNetworks', async () => {
+    // 192.0.2.1 (TEST-NET-1) counts as public for blockPrivate; hostNetworks marks it as the host's.
+    const p = await proxy({
+      allow: [`own.test:${tlsServer.port}`],
+      dnsOverrides: { 'own.test': ['192.0.2.1'] },
+      hostNetworks: ['192.0.2.0/24'],
+    });
+    const r = await connectThroughProxy(p.port, `own.test:${tlsServer.port}`);
+    expect(r.status).toBe(403);
+    r.socket.destroy();
+    expect(String((await p.waitForRequest((e) => e.decision === 'deny')).reason)).toContain(
+      'host network',
+    );
   });
 
   it('falls back to the next checked address when the first one is unreachable', async () => {

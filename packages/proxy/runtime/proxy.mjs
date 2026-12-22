@@ -26,6 +26,7 @@ import path from 'node:path';
 import tls from 'node:tls';
 import {
   blockedReason,
+  clientAllowed,
   compileAllowlist,
   matchAllowlist,
   parseAuthority,
@@ -299,6 +300,7 @@ async function main() {
   const allowRules = compileAllowlist(config.allow);
   const blockPrivate = config.blockPrivate;
   const exceptions = config.privateExceptions;
+  const hostNetworks = config.hostNetworks;
   const maxConnections = config.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
   const connectTimeout = config.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const idleTimeout = config.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
@@ -384,7 +386,7 @@ async function main() {
     if (addresses.length === 0) return { ok: false, reason: 'dns lookup returned no addresses' };
     if (blockPrivate) {
       for (const { address } of addresses) {
-        const why = blockedReason(address, exceptions);
+        const why = blockedReason(address, exceptions, hostNetworks);
         if (why) return { ok: false, reason: `blocked address ${address} (${why})` };
       }
     }
@@ -827,7 +829,26 @@ async function main() {
   });
   configureHttpServer(server);
   server.maxConnections = maxConnections;
-  server.on('connection', track);
+  // Only the own sandbox may use the proxy: the proxy also sits on the shared egress network, which
+  // the host (and, with a wide privateExceptions, other proxies) can reach. Injected secrets must not
+  // serve anyone else.
+  let lastClientLog = 0;
+  server.on('connection', (socket) => {
+    if (!clientAllowed(socket.remoteAddress, config.clients)) {
+      const now = Date.now();
+      if (now - lastClientLog > 1000) {
+        lastClientLog = now;
+        log({
+          event: 'warn',
+          message: 'connection from outside the sandbox network refused',
+          ip: socket.remoteAddress ?? '',
+        });
+      }
+      socket.destroy();
+      return;
+    }
+    track(socket);
+  });
   server.on('connect', (req, socket, head) => {
     handleConnect(req, socket, head).catch(() => {
       rejectSocket(socket, 502, 'internal error');

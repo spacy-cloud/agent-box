@@ -221,6 +221,21 @@ function tpl(name: string, description: string, over: Record<string, unknown> = 
 }
 
 const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+
+/**
+ * Records whether a checkbox is ticked after every change of the page, from now on. A preselection set in an effect
+ * shows up here as a `false` first: between the render that shows the box and the one that ticks it, a test (or a
+ * person) can see and click the unticked box.
+ */
+function watchTicked(name: string | RegExp) {
+  const seen: boolean[] = [];
+  const observer = new MutationObserver(() => {
+    const box = screen.queryByRole('checkbox', { name }) as HTMLInputElement | null;
+    if (box) seen.push(box.checked);
+  });
+  observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+  return { seen, stop: () => observer.disconnect() };
+}
 const callsTo = <T extends { channel: string }>(calls: T[], channel: string): T[] =>
   calls.filter((c) => c.channel === channel);
 
@@ -458,6 +473,15 @@ describe('agents step', () => {
     });
   });
 
+  it('the list never shows up without the preselection', async () => {
+    const watch = watchTicked(/Claude Code/);
+    await toAgents();
+    await screen.findByRole('checkbox', { name: /Claude Code/ });
+    watch.stop();
+    expect(watch.seen.length).toBeGreaterThan(0);
+    expect(watch.seen).not.toContain(false);
+  });
+
   it('nothing ticked: no preview', async () => {
     await toAgents();
     fireEvent.click(await screen.findByRole('checkbox', { name: /Claude Code/ }));
@@ -488,6 +512,15 @@ describe('templates step', () => {
     expect(screen.queryByRole('checkbox', { name: 'broken' })).toBeNull(); // not ready
     expect(screen.getByText(/2 project\(s\), for example app, lib/)).toBeTruthy();
     expect(screen.getByText(/Building runs with network access/)).toBeTruthy();
+  });
+
+  it('the list never shows up without the preselection', async () => {
+    const watch = watchTicked('node-dev');
+    await toTemplates();
+    await screen.findByRole('checkbox', { name: 'node-dev' });
+    watch.stop();
+    expect(watch.seen.length).toBeGreaterThan(0);
+    expect(watch.seen).not.toContain(false);
   });
 
   it('builds the chosen templates in the background, one after the other, through the normal build action', async () => {

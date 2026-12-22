@@ -1,5 +1,5 @@
 import { basename, dirname } from 'node:path';
-import type { Command } from 'commander';
+import { Option, type Command } from 'commander';
 import type { ApprovalDecision, ApprovalView, TemplateReview } from '@abox/core';
 import type { Cli } from '../cli.js';
 import { CliError } from '../errors.js';
@@ -205,24 +205,26 @@ export function registerApprovals(program: Command, cli: Cli): void {
 
   a.command('approve')
     .description(
-      'Approve a request (one-time, bound to the exact request); shows it first and asks',
+      'Approve a request (one-time, bound to the exact request); shows it first and asks. Needs a terminal',
     )
     .argument('<id>', 'approval id')
     .option('--note <text>', 'note stored with the decision')
-    .option('-y, --yes', 'approve without asking (required without a terminal and with --json)')
+    .addOption(new Option('-y, --yes').hideHelp())
     .action(async (id: string, o: { note?: string; yes?: boolean }) => {
+      if (o.yes === true) {
+        throw new CliError('invalid_input', '--yes is not accepted by "approvals approve"', {
+          hint: 'An approval is confirmed by a person: answer the question in a terminal, or decide in the abox app.',
+        });
+      }
+      needTerminal(cli, 'approve');
       const rt = await cli.rt();
       const x = await rt.abox.getApproval(cli.caller(), id);
       // What is approved is shown first, as `approvals show` does; only a pending request is asked about.
       if (x.status === 'pending') {
-        if (!cli.json && !cli.quiet) cli.err(`${(await summarize(cli, rt, x)).text}\n\n`);
-        let go = o.yes === true;
-        if (!go && cli.interactive) go = await cli.confirm(`Approve ${x.id}?`);
-        if (!go) {
+        if (!cli.quiet) cli.err(`${(await summarize(cli, rt, x)).text}\n\n`);
+        if (!(await cli.confirm(`Approve ${x.id}?`))) {
           throw new CliError('approval_required', 'the approval was not confirmed', {
-            hint: cli.interactive
-              ? 'Declined.'
-              : `Look at it with "abox approvals show ${x.id}", then repeat with --yes (required without a terminal and with --json).`,
+            hint: 'Declined.',
             details: { approvalId: x.id, kind: x.kind },
           });
         }
@@ -232,14 +234,28 @@ export function registerApprovals(program: Command, cli: Cli): void {
     });
 
   a.command('deny')
-    .description('Deny a request')
+    .description('Deny a request. Needs a terminal')
     .argument('<id>', 'approval id')
     .option('--note <text>', 'note stored with the decision')
     .action(async (id: string, o: { note?: string }) => {
+      needTerminal(cli, 'deny');
       const rt = await cli.rt();
       const d = await rt.abox.deny(cli.caller(), id, o.note);
       cli.success(d, () => decisionLines(d).join('\n'));
     });
+}
+
+/**
+ * Approvals are decided by a person: in a terminal (stdin is one) or in the abox app. A process
+ * without a terminal - a script, or an agent's shell tool - cannot decide, with or without --json.
+ * This raises the bar for an agent that may run `abox` as the same user; it is not a boundary
+ * against one that can open a pseudo terminal (see docs/security.md).
+ */
+function needTerminal(cli: Cli, verb: 'approve' | 'deny'): void {
+  if (cli.io.stdin.isTTY === true) return;
+  throw new CliError('approval_required', `"approvals ${verb}" needs a terminal`, {
+    hint: 'Decisions on approvals are made by a person in a terminal or in the abox app.',
+  });
 }
 
 function decisionLines(d: ApprovalDecision): string[] {

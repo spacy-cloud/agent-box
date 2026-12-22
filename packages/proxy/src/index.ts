@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { NetworkEvent } from '@abox/core';
 
 export {
+  clientAllowed,
   compileAllowEntry,
   compileAllowlist,
   formatIp,
@@ -19,6 +21,7 @@ export {
   validateProxyConfig,
   DEFAULT_PORTS,
 } from '../runtime/lib.mjs';
+import { isBlockedAddress } from '../runtime/lib.mjs';
 export type {
   AllowMatch,
   AllowRule,
@@ -27,6 +30,35 @@ export type {
   ProxyConfigValidation,
   ProxyInjection,
 } from '../runtime/lib.mjs';
+
+/** Upper bound of `hostNetworks` entries (the proxy refuses longer lists). */
+export const MAX_HOST_NETWORKS = 1024;
+
+/**
+ * The proxy config value `hostNetworks` for a proxy that reaches the network through
+ * this machine: every non-loopback interface address (as /32 or /128) and its on-link
+ * prefix. Entries that the fixed `blockPrivate` ranges already cover are left out, so
+ * on most machines only public addresses remain. The list reflects the interfaces at
+ * call time.
+ */
+export function hostNetworks(
+  interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+): string[] {
+  // The addresses themselves first: past MAX_HOST_NETWORKS entries the rest is left out, and an
+  // address of the host matters more than its neighbours on a prefix.
+  const addresses = new Set<string>();
+  const prefixes = new Set<string>();
+  for (const list of Object.values(interfaces)) {
+    for (const info of list ?? []) {
+      if (info.internal) continue;
+      const address = info.address.split('%')[0] ?? info.address;
+      if (isBlockedAddress(address)) continue;
+      addresses.add(`${address}/${info.family === 'IPv4' ? 32 : 128}`);
+      if (info.cidr) prefixes.add(info.cidr.split('%')[0] ?? info.cidr);
+    }
+  }
+  return [...new Set([...addresses, ...prefixes])].slice(0, MAX_HOST_NETWORKS);
+}
 
 /**
  * Absolute path of `packages/proxy/runtime/`. Contains `proxy.mjs`, `lib.mjs` and

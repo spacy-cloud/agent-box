@@ -427,6 +427,18 @@ export` leaves out ignored paths the sandbox created (`stats.ignored`).
 
 ### Changed
 
+- **`abox approvals approve` and `abox approvals deny` need a terminal.** Without one (a script, an agent's
+  shell tool) they decide nothing and exit with code 3, also with `--json`; `approve --yes` is no longer
+  accepted. Decide in a terminal or in the abox app. Scripts that approved with `--yes` must change. The
+  Claude Code plugin has a new guard hook (on by default, `ABOX_HOOK_GUARD=0` turns it off) that refuses admin
+  commands in Claude's Bash tool: `approvals approve|deny`, `policy edit`, `network allow`, `token create|revoke`,
+  `secret set|rm`, `create|run|agent --yes` and writes to `policy.yaml`. The threat model now says that
+  approvals do not bind an agent with a shell on the host as the same user ([security](docs/security.md#threat-model)).
+
+- GUI: new look from the spacy.cloud style framework ("data sheet"): paper and ink, lines instead of shadows,
+  square corners, the framework's fonts (Archivo, IBM Plex Sans, IBM Plex Mono; bundled, SIL OFL 1.1) and one
+  violet marker. The logo (app, window, tray, launcher and README) is violet. Layout, views and behaviour are unchanged;
+  light and dark follow the system as before.
 - GUI: dialogs keep their title and buttons in place; only the content between them scrolls (e.g. the
   long template list in New sandbox).
 - The built-in default policy lets agents use every built-in template except `host-shell`
@@ -533,6 +545,17 @@ into the sandbox …` lines through `onProgress` (stderr of `abox create`; the G
 
 ### Security
 
+- `mount` workspaces: places in the work tree from which git on the host runs code according to the git
+  configuration (the `core.hooksPath` directory, programs that config keys name by a path into the project such as
+  `core.fsmonitor`, config files included from the project) are read-only like `.git`: their top-level entry in the
+  project (for example all of `.husky`) is mounted read-only, and `create` says so; one that does not exist yet is
+  a warning at create, as is a top-level symbolic link on the way. Included config files count whether they exist
+  or not; the export reports a new `.git` below the project folder that belongs to no submodule. A mounted folder
+  without git: `create` warns that the sandbox can create a `.git`, and the export flags a new one as `NEW .git` with a warning ([security](docs/security.md#mounts)).
+- Docker `allowlist`: the internal network of a sandbox is created without an address on the host (a bridge
+  without IPv4 address); an engine that keeps a host gateway there anyway (rootful Podman) refuses `allowlist`, as
+  do Docker versions with the internal DNS leak (CVE-2024-29018). An allowlist sandbox created before keeps its old
+  network: `start` refuses it with a hint to export it and create a new one ([security](docs/security.md)).
 - Dependencies: Electron 44.12.2 (GHSA-jr5w-w6x2-84p9, distrust of the compromised eMudhra intermediate
   certificates); node-gyp 13.2 (`tar` 8), also for `@electron/rebuild`, and app-builder-lib's `tar` lifted from 7
   to 8.1 by pnpm overrides (GHSA-p96f-8xj2-g85p and further `tar` advisories; used when the build unpacks a

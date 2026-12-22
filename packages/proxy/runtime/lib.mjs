@@ -230,9 +230,10 @@ function embeddedIPv4(ip) {
  * applied here.
  * @param {{ family: 4 | 6, value: bigint }} ip
  */
-function blockedRangeName(ip) {
+function blockedRangeName(ip, extra = []) {
   const table = ip.family === 4 ? BLOCKED_V4 : BLOCKED_V6;
   for (const entry of table) if (cidrContains(entry.cidr, ip)) return entry.name;
+  for (const c of extra) if (c.family === ip.family && cidrContains(c, ip)) return 'host network';
   return undefined;
 }
 
@@ -241,11 +242,15 @@ function blockedRangeName(ip) {
  *
  * @param {string} address IPv4/IPv6 literal as returned by the resolver
  * @param {readonly string[]} [exceptions] CIDRs that re-allow blocked ranges
+ * @param {readonly string[]} [hostNetworks] further blocked CIDRs: the addresses and
+ *   on-link prefixes of the host the proxy reaches the network through. They matter
+ *   when the host has public addresses, which the fixed ranges do not cover.
  * @returns {string | undefined} human readable range name when blocked
  */
-export function blockedReason(address, exceptions = []) {
+export function blockedReason(address, exceptions = [], hostNetworks = []) {
   const ip = parseIp(address);
   if (!ip) return 'unparseable address'; // fail closed
+  const extra = hostNetworks.map((c) => parseCidr(c)).filter((c) => c !== undefined);
   const excepted = exceptions.map((c) => parseCidr(c)).filter((c) => c !== undefined);
   const covered = (candidate) => excepted.some((c) => cidrContains(c, candidate));
   // An exception covering the literal address itself re-allows it entirely.
@@ -258,19 +263,40 @@ export function blockedReason(address, exceptions = []) {
     if (embedded) views.push(embedded);
   }
   for (const view of views) {
-    const name = blockedRangeName(view);
+    const name = blockedRangeName(view, extra);
     if (name && !covered(view)) return view === ip ? name : `${name} (embedded in IPv6)`;
   }
   return undefined;
 }
 
 /**
+ * May a client at `address` use the proxy? With no `clients` configured, everyone may (the
+ * network around the proxy is the only fence). Otherwise the source address must lie in one of
+ * the CIDRs; an IPv4 address seen through an IPv4-mapped IPv6 socket counts as IPv4.
+ *
+ * @param {string | undefined} address remote address of the socket
+ * @param {readonly string[]} clients CIDRs
+ */
+export function clientAllowed(address, clients) {
+  if (clients.length === 0) return true;
+  if (typeof address !== 'string') return false;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  const ip = parseIp(mapped ? mapped[1] : address);
+  if (!ip) return false;
+  return clients.some((c) => {
+    const cidr = parseCidr(c);
+    return cidr !== undefined && cidrContains(cidr, ip);
+  });
+}
+
+/**
  * True if the proxy must refuse to connect to `address` when `blockPrivate` is on.
  * @param {string} address
  * @param {readonly string[]} [exceptions] `privateExceptions` CIDRs
+ * @param {readonly string[]} [hostNetworks] `hostNetworks` CIDRs
  */
-export function isBlockedAddress(address, exceptions = []) {
-  return blockedReason(address, exceptions) !== undefined;
+export function isBlockedAddress(address, exceptions = [], hostNetworks = []) {
+  return blockedReason(address, exceptions, hostNetworks) !== undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -542,9 +568,11 @@ export function matchAllowlist(allow, host, port) {
 
 const TOP_LEVEL_KEYS = new Set([
   'listen',
+  'clients',
   'allow',
   'blockPrivate',
   'privateExceptions',
+  'hostNetworks',
   'injections',
   'stateDir',
   'upstreamCaFile',
@@ -626,6 +654,23 @@ export function validateProxyConfig(input) {
     }
   }
 
+  // clients: the networks the proxy serves (its own sandbox); empty = everyone who can connect
+  /** @type {string[]} */
+  const clients = [];
+  if (cfg.clients !== undefined) {
+    if (!Array.isArray(cfg.clients)) {
+      errors.push('clients: must be an array of CIDR strings');
+    } else if (cfg.clients.length > 64) {
+      errors.push('clients: too many entries (max 64)');
+    } else {
+      cfg.clients.forEach((c, i) => {
+        if (typeof c !== 'string' || parseCidr(c) === undefined)
+          errors.push(`clients[${i}]: invalid CIDR`);
+        else clients.push(c);
+      });
+    }
+  }
+
   // allow
   /** @type {string[]} */
   const allow = [];
@@ -659,6 +704,23 @@ export function validateProxyConfig(input) {
         if (typeof c !== 'string' || parseCidr(c) === undefined)
           errors.push(`privateExceptions[${i}]: invalid CIDR`);
         else privateExceptions.push(c);
+      });
+    }
+  }
+
+  // hostNetworks: addresses and on-link prefixes of the host, blocked like blockPrivate
+  /** @type {string[]} */
+  const hostNetworks = [];
+  if (cfg.hostNetworks !== undefined) {
+    if (!Array.isArray(cfg.hostNetworks)) {
+      errors.push('hostNetworks: must be an array of CIDR strings');
+    } else if (cfg.hostNetworks.length > 1024) {
+      errors.push('hostNetworks: at most 1024 entries');
+    } else {
+      cfg.hostNetworks.forEach((c, i) => {
+        if (typeof c !== 'string' || parseCidr(c) === undefined)
+          errors.push(`hostNetworks[${i}]: invalid CIDR`);
+        else hostNetworks.push(c);
       });
     }
   }
@@ -795,7 +857,15 @@ export function validateProxyConfig(input) {
 
   if (errors.length > 0) return { ok: false, errors };
 
-  const config = { listen, allow, blockPrivate, privateExceptions, injections };
+  const config = {
+    listen,
+    clients,
+    allow,
+    blockPrivate,
+    privateExceptions,
+    hostNetworks,
+    injections,
+  };
   if (stateDir !== undefined) config.stateDir = stateDir;
   if (upstreamCaFile !== undefined) config.upstreamCaFile = upstreamCaFile;
   if (dnsOverrides !== undefined) config.dnsOverrides = dnsOverrides;

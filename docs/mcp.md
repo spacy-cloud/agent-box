@@ -91,6 +91,8 @@ A connection acts as exactly one **agent context**, taken from `--agent` (stdio)
   `--agent`) can pick a more privileged context if the policy defines one. For stronger separation
   use [HTTP with one token per agent](#http): the token decides the context and is stored only as a
   hash. Keep client configurations out of the agent's reach and define only the contexts you need.
+  The same goes for the environment the entry sets: `ABOX_HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `HOME` there make
+  the server read another `policy.yaml`; it then says so on stderr when it starts.
   See [security.md](security.md#policy-audit-and-agents).
 - An agent sees and affects **only its own sandboxes**, processes, logs, approvals and audit
   entries. Everything else answers `not_found`, indistinguishable from a missing id.
@@ -323,6 +325,8 @@ Besides tools the server offers:
 | output per stream, file read, log read                            | 64 KiB (`limits.execMaxOutputBytes`), reads up to four times that on request |
 | wait for your decision per call                                   | 30 s (`limits.approvalWaitMs`)                                               |
 | approval lifetime                                                 | 15 min (`limits.approvalTtlMs`)                                              |
+| snapshot names per sandbox (`sandbox_snapshot`)                   | 10 (`limits.maxSnapshotsPerSandbox`); reusing a name replaces that snapshot  |
+| undecided requests per agent                                      | 10 (`limits.maxPendingApprovals`); more are refused with `policy_denied`     |
 
 A call that exceeds the time limit returns `timeout`; the operation may still be running inside
 the sandbox (use `sandbox_inspect` or `sandbox_process_logs`).

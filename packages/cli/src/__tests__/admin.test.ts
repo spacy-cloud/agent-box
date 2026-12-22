@@ -93,15 +93,11 @@ describe('approvals without a GUI', () => {
     expect(show.stdout).toContain('host-shell');
     expect(show.stdout).toContain('Risks (computed by abox)');
 
-    const approve = await run(t, [
-      'approvals',
-      'approve',
-      first.approvalId,
-      '--note',
-      'looks fine',
-      '--yes',
-      '--json',
-    ]);
+    const approve = await run(
+      t,
+      ['approvals', 'approve', first.approvalId, '--note', 'looks fine', '--json'],
+      { tty: true, stdin: 'y\n' },
+    );
     expect(approve.code, approve.stderr).toBe(0);
     expect(approve.json.data.approval).toMatchObject({
       status: 'approved',
@@ -128,14 +124,11 @@ describe('approvals without a GUI', () => {
       rt.abox.createSandbox(rt.caller, createReq('r-deny'), { waitForApprovalMs: 0 }),
     );
     if (first.status !== 'pending_approval') throw new Error('expected a pending approval');
-    const deny = await run(t, [
-      'approvals',
-      'deny',
-      first.approvalId,
-      '--note',
-      'no way',
-      '--json',
-    ]);
+    const deny = await run(
+      t,
+      ['approvals', 'deny', first.approvalId, '--note', 'no way', '--json'],
+      { tty: true },
+    );
     expect(deny.code, deny.stderr).toBe(0);
     expect(deny.json.data.approval.status).toBe('denied');
     await expect(
@@ -154,7 +147,9 @@ describe('approvals without a GUI', () => {
     );
     if (first.status !== 'pending_approval') throw new Error('expected a pending approval');
     await sleep(1500);
-    const approve = await run(t, ['approvals', 'approve', first.approvalId, '--yes', '--json']);
+    const approve = await run(t, ['approvals', 'approve', first.approvalId, '--json'], {
+      tty: true,
+    });
     expect(approve.code).toBe(3);
     expect(approve.json).toMatchObject({ ok: false, code: 'approval_expired' });
     await expect(
@@ -175,7 +170,7 @@ describe('approvals without a GUI', () => {
       rt.abox.createSandbox(rt.caller, createReq('r-esc'), { waitForApprovalMs: 0 }),
     );
     if (created.status !== 'pending_approval') throw new Error('expected a pending approval');
-    await run(t, ['approvals', 'approve', created.approvalId, '--yes']);
+    await run(t, ['approvals', 'approve', created.approvalId], { tty: true, stdin: 'y\n' });
     const box = await asAgent('striker', (rt) =>
       rt.abox.createSandbox(rt.caller, createReq('r-esc'), { waitForApprovalMs: 0 }),
     );
@@ -198,7 +193,10 @@ describe('approvals without a GUI', () => {
     expect(show.stdout).toContain('\\x1b[31mRED');
     const ls = await run(t, ['approvals', 'ls']);
     expect(ls.stdout).not.toContain('\u001b');
-    const approved = await run(t, ['approvals', 'approve', access.approvalId, '--yes', '--json']);
+    const approved = await run(t, ['approvals', 'approve', access.approvalId, '--json'], {
+      tty: true,
+      stdin: 'y\n',
+    });
     expect(approved.code, approved.stderr).toBe(0);
     expect(approved.json.data.applied.ok).toBe(true);
     await run(t, ['rm', '--force', box.sandbox.id]);
@@ -218,16 +216,29 @@ describe('approvals approve: shows the request and asks first', () => {
       (a: { id: string }) => a.id === id,
     )?.status;
 
-  it('without --yes it does nothing when there is no terminal, and with --json', async () => {
+  it('without a terminal nothing is decided: not with --yes, not with --json, not with "y" piped in', async () => {
     const id = await pendingId('r-ask-1');
-    const plain = await run(t, ['approvals', 'approve', id]);
-    expect(plain.code).toBe(3);
-    expect(plain.stderr).toContain('--yes');
-    // the summary of "approvals show" was printed on the way
-    expect(plain.stderr).toContain('Exact request that would be approved');
+    for (const args of [
+      ['approvals', 'approve', id],
+      ['approvals', 'approve', id, '--json'],
+      ['approvals', 'deny', id],
+      ['approvals', 'deny', id, '--json'],
+    ]) {
+      const r = await run(t, args, { stdin: 'y\n' });
+      expect(r.code, args.join(' ')).toBe(3);
+      expect(r.stdout + r.stderr).toContain('needs a terminal');
+      expect(r.stdout + r.stderr).toContain('abox app');
+    }
     const json = await run(t, ['approvals', 'approve', id, '--json']);
-    expect(json.code).toBe(3);
     expect(json.json).toMatchObject({ ok: false, code: 'approval_required' });
+    // --yes is refused outright, with or without a terminal
+    for (const o of [{}, { tty: true, stdin: 'y\n' }]) {
+      const yes = await run(t, ['approvals', 'approve', id, '--yes', '--json'], o);
+      expect(yes.code).not.toBe(0);
+      expect(yes.json).toMatchObject({ ok: false, code: 'invalid_input' });
+    }
+    // the hint does not tell a script how to get past the question
+    expect(json.stdout + json.stderr).not.toContain('--yes');
     expect(await statusOf(id)).toBe('pending');
   });
 
@@ -246,24 +257,17 @@ describe('approvals approve: shows the request and asks first', () => {
     expect(await statusOf(id)).toBe('approved');
   });
 
-  it('--yes approves and still prints the summary', async () => {
-    const a = await pendingId('r-ask-3');
-    const text = await run(t, ['approvals', 'approve', a, '--yes']);
-    expect(text.code, text.stderr).toBe(0);
-    expect(text.stderr).toContain('Exact request that would be approved');
-  });
-
-  it('--yes --json approves silently', async () => {
+  it('on a terminal with --json the question goes to stderr and the result is JSON', async () => {
     const b = await pendingId('r-ask-4');
-    const json = await run(t, ['approvals', 'approve', b, '--yes', '--json']);
+    const json = await run(t, ['approvals', 'approve', b, '--json'], { tty: true, stdin: 'y\n' });
     expect(json.code, json.stderr).toBe(0);
-    expect(json.stderr).toBe('');
+    expect(json.stderr).toContain(`Approve ${b}? [y/N]`);
     expect(json.json.data.approval.status).toBe('approved');
   });
 
-  it('deny stays a plain one-step command', async () => {
+  it('deny needs a terminal and stays a single step there', async () => {
     const id = await pendingId('r-ask-5');
-    const r = await run(t, ['approvals', 'deny', id]);
+    const r = await run(t, ['approvals', 'deny', id], { tty: true });
     expect(r.code, r.stderr).toBe(0);
     expect(r.stderr).toBe('');
     expect(await statusOf(id)).toBe('denied');
@@ -271,10 +275,10 @@ describe('approvals approve: shows the request and asks first', () => {
 
   it('a decided or unknown approval is reported as before', async () => {
     const id = await pendingId('r-ask-6');
-    await run(t, ['approvals', 'deny', id]);
-    const again = await run(t, ['approvals', 'approve', id, '--yes', '--json']);
+    await run(t, ['approvals', 'deny', id], { tty: true });
+    const again = await run(t, ['approvals', 'approve', id, '--json'], { tty: true });
     expect(again.code).not.toBe(0);
-    const unknown = await run(t, ['approvals', 'approve', 'nope', '--yes', '--json']);
+    const unknown = await run(t, ['approvals', 'approve', 'nope', '--json'], { tty: true });
     expect(unknown.json).toMatchObject({ ok: false, code: 'not_found' });
   });
 });

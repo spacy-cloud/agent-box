@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { hostNetworks } from '@abox/proxy';
 import {
   isProxyAlive,
   proxyPaths,
@@ -59,15 +60,22 @@ describe('egress proxy on a unix socket', () => {
         injections: [],
       },
       '/s',
+      ['203.0.113.7/32', '203.0.113.0/24'],
     );
     expect(cfg).toEqual({
       listen: { host: '127.0.0.1', port: 0 },
       allow: ['a.example'],
       blockPrivate: true,
       privateExceptions: ['10.1.0.0/16'],
+      hostNetworks: ['203.0.113.7/32', '203.0.113.0/24'],
       injections: [],
       stateDir: '/s',
     });
+  });
+
+  it('blocks the addresses of this machine by default', () => {
+    const net = { allow: [], blockPrivate: true, privateExceptions: [], injections: [] };
+    expect(toProxyConfig(net, '/s')['hostNetworks']).toEqual(hostNetworks());
   });
 
   it('starts private (0600 socket and config), enforces the allowlist, logs decisions and stops cleanly', async () => {

@@ -403,6 +403,125 @@ describe.skipIf(!DOCKER)('security: hardening checks (real Docker through the ma
         },
       );
     }, 120_000);
+
+    it('hooks and programs that the repository config takes from the work tree are read-only in a mount', async () => {
+      const proj = join(env.projects, 'huskyapp');
+      mkdirSync(join(proj, '.husky', '_'), { recursive: true });
+      mkdirSync(join(proj, 'tools'), { recursive: true });
+      writeFileSync(join(proj, 'a.txt'), 'a\n');
+      writeFileSync(join(proj, '.husky', '_', 'pre-commit'), '#!/bin/sh\nexit 0\n', {
+        mode: 0o755,
+      });
+      writeFileSync(join(proj, 'tools', 'fsm.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      gitHost(proj, 'init', '-q');
+      gitHost(proj, 'add', 'a.txt');
+      gitHost(proj, 'commit', '-q', '-m', 'init');
+      gitHost(proj, 'config', 'core.hooksPath', '.husky/_');
+      gitHost(proj, 'config', 'core.fsmonitor', './tools/fsm.sh');
+      await withSandbox(
+        ctx,
+        A,
+        { template: 'alpine-min', workspace: { mode: 'mount', path: proj } },
+        async (id) => {
+          const r = await sh(
+            ctx,
+            A,
+            id,
+            [
+              'cd /workspace',
+              'echo "touch /tmp/x" >> .husky/_/pre-commit; echo hook=$?',
+              'echo x > .husky/_/post-checkout; echo newhook=$?',
+              'rm -rf .husky/_; echo rmdir=$?',
+              'mv .husky .husky2; echo mv=$?',
+              'echo "touch /tmp/x" >> tools/fsm.sh; echo fsm=$?',
+              'mv tools tools2; echo mvtools=$?',
+              'echo changed > a.txt; echo file=$?',
+            ].join('\n'),
+          );
+          for (const k of ['hook', 'newhook', 'rmdir', 'mv', 'fsm', 'mvtools'])
+            expect(r.stdout, `${k}: ${r.stdout}`).not.toContain(`${k}=0`);
+          expect(r.stdout).toContain('file=0');
+          expect(readFileSync(join(proj, '.husky', '_', 'pre-commit'), 'utf8')).toBe(
+            '#!/bin/sh\nexit 0\n',
+          );
+          expect(readFileSync(join(proj, 'tools', 'fsm.sh'), 'utf8')).toBe('#!/bin/sh\nexit 0\n');
+          expect(existsSync(join(proj, '.husky', '_', 'post-checkout'))).toBe(false);
+        },
+      );
+    }, 120_000);
+
+    it('included config files, quoted and in-tree linked paths and aliases are read-only in a mount', async () => {
+      const proj = join(env.projects, 'gitcodemore');
+      for (const d of ['my tools', 'tools', 'ali']) mkdirSync(join(proj, d), { recursive: true });
+      writeFileSync(join(proj, 'a.txt'), 'a\n');
+      writeFileSync(join(proj, 'project.gitconfig'), '');
+      writeFileSync(join(proj, 'my tools', 'f.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      writeFileSync(join(proj, 'tools', 'pre-commit'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      writeFileSync(join(proj, 'ali', 'x.sh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      symlinkSync('tools', join(proj, 'hooks'));
+      gitHost(proj, 'init', '-q');
+      gitHost(proj, 'add', 'a.txt');
+      gitHost(proj, 'commit', '-q', '-m', 'init');
+      gitHost(proj, 'config', 'include.path', '../project.gitconfig');
+      gitHost(proj, 'config', 'core.fsmonitor', '"./my tools/f.sh"');
+      gitHost(proj, 'config', 'core.hooksPath', 'hooks');
+      gitHost(proj, 'config', 'alias.st', '!sh ali/x.sh');
+      await withSandbox(
+        ctx,
+        A,
+        { template: 'alpine-min', workspace: { mode: 'mount', path: proj } },
+        async (id, created) => {
+          expect(JSON.stringify(created)).toMatch(/hooks is a symbolic link/);
+          const r = await sh(
+            ctx,
+            A,
+            id,
+            [
+              'cd /workspace',
+              'printf "[core]\\n\\tpager = ./x.sh\\n" > project.gitconfig; echo inc=$?',
+              'echo "touch /tmp/x" >> "my tools/f.sh"; echo quoted=$?',
+              'echo "touch /tmp/x" >> tools/pre-commit; echo linked=$?',
+              'echo "touch /tmp/x" >> ali/x.sh; echo alias=$?',
+              'echo changed > a.txt; echo file=$?',
+            ].join('\n'),
+          );
+          for (const k of ['inc', 'quoted', 'linked', 'alias'])
+            expect(r.stdout, `${k}: ${r.stdout}`).not.toContain(`${k}=0`);
+          expect(r.stdout).toContain('file=0');
+          expect(readFileSync(join(proj, 'project.gitconfig'), 'utf8')).toBe('');
+        },
+      );
+    }, 120_000);
+
+    it('a .git that the sandbox creates in a mounted folder without git is reported by the export', async () => {
+      const proj = join(env.projects, 'plainmount');
+      mkdirSync(proj, { recursive: true });
+      writeFileSync(join(proj, 'a.txt'), 'a\n');
+      await withSandbox(
+        ctx,
+        A,
+        { template: 'alpine-min', workspace: { mode: 'mount', path: proj } },
+        async (id) => {
+          await sh(
+            ctx,
+            A,
+            id,
+            'mkdir -p /workspace/.git && printf "ref: refs/heads/main\\n" > /workspace/.git/HEAD && printf "[core]\\n\\tfsmonitor = true\\n" > /workspace/.git/config',
+          );
+          const exp = await ctx.abox.exportSandbox(A, id, { format: 'diff' });
+          expect(exp.flagged).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                path: '.git',
+                reason: expect.stringMatching(/^NEW \.git/),
+              }),
+            ]),
+          );
+          expect(exp.warnings.join('\n')).toMatch(/Delete it/);
+        },
+      );
+      rmSync(join(proj, '.git'), { recursive: true, force: true });
+    }, 120_000);
   });
 
   // =================================================================================================================

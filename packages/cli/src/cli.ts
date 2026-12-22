@@ -5,7 +5,7 @@ import { CommanderError } from 'commander';
 import { AboxError, type Caller, type ConfirmationRequired } from '@abox/core';
 import { openAbox, type AboxRuntime, type OpenAboxOptions } from '@abox/runtime';
 import { CliError, CliExit, describeError, type ErrorBody } from './errors.js';
-import { safe } from './format.js';
+import { jsonText, safe } from './format.js';
 import { secretInput } from './secret-input.js';
 
 export interface OutStream {
@@ -116,6 +116,10 @@ export class Cli {
   get interactive(): boolean {
     return this.io.stdin.isTTY === true && !this.json;
   }
+  /** Whether stdout is a terminal (escape sequences in what is printed would act on it). */
+  get stdoutIsTerminal(): boolean {
+    return this.io.stdout.isTTY === true;
+  }
   /** Terminal width for tables (undefined when not a TTY). */
   get width(): number | undefined {
     return this.io.stdout.isTTY ? this.io.stdout.columns : undefined;
@@ -162,9 +166,7 @@ export class Cli {
    */
   success<T>(data: T, human?: () => string | undefined, quiet?: () => string | undefined): void {
     if (this.json) {
-      this.out(
-        `${JSON.stringify({ ok: true, data }, null, this.io.stdout.isTTY ? 2 : undefined)}\n`,
-      );
+      this.out(`${jsonText({ ok: true, data }, this.io.stdout.isTTY ? 2 : undefined)}\n`);
       return;
     }
     const text = this.quiet ? quiet?.() : human?.();
@@ -392,7 +394,7 @@ export class Cli {
 
   private printError(body: ErrorBody, exitCode: number): number {
     if (this.json) {
-      this.out(`${JSON.stringify(body)}\n`);
+      this.out(`${jsonText(body)}\n`);
       return exitCode;
     }
     const lines = [`${this.style('red', 'error')} [${body.code}]: ${safe(body.message)}`];

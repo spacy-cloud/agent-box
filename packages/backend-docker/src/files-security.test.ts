@@ -201,6 +201,45 @@ describe.skipIf(!dockerEnabled)('sandbox file APIs act as the sandbox user (real
     expect((await run(s, `stat -c '%U' ${EXPIRES}`)).stdout.trim()).toBe('root');
   });
 
+  it('a start waits until a write into the stopped sandbox is done (no start between check and write)', async () => {
+    const s = await sb();
+    await provider.stop(s.id);
+    // Hold the engine's archive upload of this write until the start has been asked for.
+    const engine = (provider as unknown as { docker: { getContainer: (id: string) => unknown } })
+      .docker;
+    const original = engine.getContainer.bind(engine);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let uploading = false;
+    engine.getContainer = (id: string) => {
+      const c = original(id) as { putArchive: (...a: unknown[]) => Promise<unknown> };
+      const put = c.putArchive.bind(c);
+      c.putArchive = async (...a: unknown[]) => {
+        uploading = true;
+        await gate;
+        return put(...a);
+      };
+      return c;
+    };
+    try {
+      const write = provider.writeFile(s.id, '/workspace/held.txt', Buffer.from('held'));
+      while (!uploading) await new Promise((r) => setTimeout(r, 20));
+      let started = false;
+      const start = provider.start(s.id).then(() => (started = true));
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(started).toBe(false);
+      expect((await provider.inspect(s.id)).state).not.toBe('running');
+      release();
+      await write;
+      await start;
+      expect(started).toBe(true);
+    } finally {
+      release();
+      engine.getContainer = original;
+    }
+    expect((await run(s, 'cat /workspace/held.txt')).stdout).toBe('held');
+  });
+
   it('readFile: special files, directories and missing paths get accurate errors', async () => {
     const s = await sb();
     await run(

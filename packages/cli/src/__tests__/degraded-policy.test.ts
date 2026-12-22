@@ -119,10 +119,15 @@ describe('abox with a broken policy.yaml', () => {
     expect(c.json.hint).toContain('abox policy edit');
     expect(c.json.issues.length).toBeGreaterThan(0);
     expect((await run(t, ['extend', id, '1h', '--json'])).code).toBe(3);
-    expect((await run(t, ['approvals', 'approve', approval, '--json'])).code).toBe(3);
+    const approve = await run(t, ['approvals', 'approve', approval, '--json'], {
+      tty: true,
+      stdin: 'y\n',
+    });
+    expect(approve.code).toBe(3);
+    expect(approve.json).toMatchObject({ ok: false, code: 'policy_denied' });
     expect((await run(t, ['ls', '--json'])).json.data.sandboxes).toHaveLength(1);
     // denying is cleanup, not a grant
-    expect((await run(t, ['approvals', 'deny', approval, '--json'])).code).toBe(0);
+    expect((await run(t, ['approvals', 'deny', approval, '--json'], { tty: true })).code).toBe(0);
     // fixing the file ends it
     writePolicy(t, GOOD.replace('HOME', t.home));
     expect((await run(t, ['create', 'host-shell', '--workspace', '.', '--yes'])).code).toBe(0);

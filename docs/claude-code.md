@@ -252,14 +252,14 @@ for Claude Code, Claude Desktop, Codex, Cursor and Gemini CLI: see [Setting up a
 `claude-desktop`, `codex`, `cursor`, `gemini-cli` and `orca`. All of them use the same stdio command with
 their own context name:
 
-| Agent          | Where the entry goes                                                                                                                                 | Command                                                                |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Codex          | `codex mcp add abox -- abox mcp serve --agent codex`, or the `[mcp_servers.abox]` TOML in `~/.codex/config.toml` (both shown by `abox init`)         | `abox mcp serve --agent codex`                                         |
-| Cursor         | `.cursor/mcp.json` (project) or `~/.cursor/mcp.json`                                                                                                 | `abox mcp serve --agent cursor`                                        |
-| Gemini CLI     | `mcpServers` in `~/.gemini/settings.json` (or `.gemini/settings.json` in the project)                                                                | `abox mcp serve --agent gemini-cli`                                    |
-| Claude Desktop | `mcpServers` in `claude_desktop_config.json` (Linux `~/.config/Claude/`, macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`) | `abox mcp serve --agent claude-desktop`                                |
-| Orca           | HTTP: start `abox mcp serve --http 127.0.0.1:8765`, create a token with `abox token create orca`, put the URL and a bearer header into `.mcp.json`   | see [MCP: HTTP](mcp.md#http)                                           |
-| anything else  | its MCP configuration                                                                                                                                | `abox mcp serve --agent <name>` with `<name>` defined in `policy.yaml` |
+| Agent          | Where the entry goes                                                                                                                                                                                                 | Command                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Codex          | `codex mcp add abox -- abox mcp serve --agent codex`, or the `[mcp_servers.abox]` TOML in `~/.codex/config.toml` (both shown by `abox init`)                                                                         | `abox mcp serve --agent codex`                                         |
+| Cursor         | `.cursor/mcp.json` (project) or `~/.cursor/mcp.json`                                                                                                                                                                 | `abox mcp serve --agent cursor`                                        |
+| Gemini CLI     | `mcpServers` in `~/.gemini/settings.json` (or `.gemini/settings.json` in the project)                                                                                                                                | `abox mcp serve --agent gemini-cli`                                    |
+| Claude Desktop | `mcpServers` in `claude_desktop_config.json` (Linux `~/.config/Claude/`, macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`)                                                                 | `abox mcp serve --agent claude-desktop`                                |
+| Orca           | HTTP: start `abox mcp serve --http 127.0.0.1:8765`, create a token with `abox token create orca`, export it as `ABOX_MCP_TOKEN`, put the URL and `Bearer ${ABOX_MCP_TOKEN}` into `.mcp.json`, never the token itself | see [MCP: HTTP](mcp.md#http)                                           |
+| anything else  | its MCP configuration                                                                                                                                                                                                | `abox mcp serve --agent <name>` with `<name>` defined in `policy.yaml` |
 
 These contexts exist without a policy file; with one, define them.
 
@@ -279,7 +279,9 @@ was validated against Orca's own manifest parser and exercised with mocks.
 2. Claude loads `use-sandbox`, calls `template_list`, then `sandbox_create` (`worktree` of the
    project, a fresh `request_id`).
 3. If the profile requires it, abox queues an approval. Claude tells you the id; you run
-   `abox approvals approve <id>` (or use the GUI); Claude repeats the same call.
+   `abox approvals approve <id>` in your terminal (or use the GUI); Claude repeats the same call.
+   Claude cannot approve for you: the command needs a terminal, and the plugin's guard hook refuses
+   it in Claude's Bash tool.
 4. Claude runs the install and the tests with `sandbox_exec`, with network only to the registries
    the template allows.
 5. Claude exports a diff, shows it to you and points out flagged files, then calls

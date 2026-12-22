@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { call } from '../../api';
 import { useApp } from '../../context';
 import { useQuery } from '../../hooks';
@@ -24,15 +24,13 @@ export function AgentsStep(props: { onApplied(): void }) {
   const [error, setError] = useState<unknown>();
 
   const clients = detect.data;
-  // Start with Claude Code ticked when it is installed and abox is not registered with it yet; nothing else.
-  useEffect(() => {
-    if (clients && chosen === null) {
-      const cc = clients.find((c) => c.id === 'claude-code');
-      setChosen(
-        new Set(cc && cc.detected && cc.supported && !cc.registered ? ['claude-code'] : []),
-      );
-    }
-  }, [clients, chosen]);
+  // Start with Claude Code ticked when it is installed and abox is not registered with it yet; nothing else. Decided
+  // while rendering, not in an effect: an effect runs after the list is on screen, so for a moment the boxes would show
+  // up unticked, and a click in that moment would start from an empty choice and lose the preselection.
+  if (clients && chosen === null) {
+    const cc = clients.find((c) => c.id === 'claude-code');
+    setChosen(new Set(cc && cc.detected && cc.supported && !cc.registered ? ['claude-code'] : []));
+  }
 
   const selected = SETUP_CLIENTS.filter((id) => chosen?.has(id));
   const request = {
@@ -91,7 +89,7 @@ export function AgentsStep(props: { onApplied(): void }) {
       <p>{t('setup.agents.intro')}</p>
       {detect.error ? <ErrorBox error={detect.error} /> : null}
       {detect.loading && !clients ? <Loading /> : null}
-      {clients ? (
+      {clients && chosen ? (
         <fieldset className="client-list">
           <legend>{t('setup.agents.choose')}</legend>
           <ul className="plain-list">

@@ -60,7 +60,10 @@ describe('prepareWorkspace', () => {
     it('the premise: plain git status DOES run the driver once .gitattributes activates it', async () => {
       const { src, marker } = await repoWithDrivers();
       await write(join(src, '.gitattributes'), '* filter=evil\n');
-      await write(join(src, 'src/a.txt'), 'alpha\nchanged\n'); // racy-clean files are not re-hashed
+      // Same size, other content: git has to read the file (through the filter) to tell whether it
+      // changed. A change of size alone would be "modified" without reading it, unless the entry
+      // happens to be racily clean, which made this test depend on timing.
+      await write(join(src, 'src/a.txt'), 'alpha\nbetx\n');
       // (a required filter that fails makes git fail; the marker is what matters)
       spawnSync('git', ['status', '--porcelain'], {
         cwd: src,
@@ -79,7 +82,7 @@ describe('prepareWorkspace', () => {
       // what an earlier rw mount sandbox could have left behind
       await write(join(src, '.gitattributes'), '* filter=evil diff=evil merge=evil\n');
       await write(join(src, 'src/.gitattributes'), '*.txt filter=evil\n');
-      await write(join(src, 'src/a.txt'), 'alpha\nchanged\n');
+      await write(join(src, 'src/a.txt'), 'alpha\nbetx\n'); // same size: content is compared (see above)
       const r = await prepareWorkspace({
         ...common,
         mode: 'mount',
@@ -92,6 +95,278 @@ describe('prepareWorkspace', () => {
   });
 
   describe('mount', () => {
+    describe('code that git on the host takes from the work tree', () => {
+      const mountOf = async (src: string, sandboxDir: string, access: 'rw' | 'ro' = 'rw') =>
+        prepareWorkspace({ ...common, access, mode: 'mount', source: src, sandboxDir });
+      const readonly = (r: Awaited<ReturnType<typeof mountOf>>): string[] =>
+        r.delivery.kind === 'bind' ? (r.delivery.readonlySubpaths ?? []) : [];
+
+      it('mounts the top-level entry holding core.hooksPath read-only (husky-style .husky/_)', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, '.husky/_/pre-commit'), '#!/bin/sh\n');
+        git(src, 'config', 'core.hooksPath', '.husky/_');
+        const r = await mountOf(src, sandboxDir);
+        // .husky, not .husky/_: a directory above a mount point could be renamed away
+        expect(readonly(r)).toEqual(['.git', '.husky']);
+        expect(r.record.readonlySubpaths).toEqual(['.git', '.husky']);
+        expect(r.warnings.join('\n')).toMatch(
+          /\.husky is read-only in the sandbox.*\.husky\/_ \(core\.hooksPath\)/,
+        );
+      });
+
+      it('protects a hooks directory that does not exist yet when its parent does', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, '.husky/pre-commit'), 'npm test\n');
+        git(src, 'config', 'core.hooksPath', '.husky/_');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toEqual(['.git', '.husky']);
+        expect(r.warnings.join('\n')).not.toMatch(/does not exist yet/);
+      });
+
+      it('warns when core.hooksPath points to a work-tree directory that does not exist yet', async () => {
+        const { src, sandboxDir } = await setup();
+        git(src, 'config', 'core.hooksPath', 'githooks');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toEqual(['.git']);
+        expect(r.warnings.join('\n')).toMatch(
+          /core\.hooksPath points to githooks .*does not exist yet/,
+        );
+      });
+
+      it('protects programs named by config keys and config files included from the work tree', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'tools/fsm.sh'), '#!/bin/sh\n');
+        await write(join(src, 'tools/pager'), '#!/bin/sh\n');
+        await write(join(src, 'repo.gitconfig'), '[core]\n\tpager = ./tools/pager\n');
+        git(src, 'config', 'core.fsmonitor', './tools/fsm.sh');
+        git(src, 'config', 'include.path', '../repo.gitconfig');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(['.git', 'repo.gitconfig', 'tools'].sort());
+      });
+
+      it('reads core.hooksPath from the global git config too', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, '.githooks/pre-commit'), '#!/bin/sh\n');
+        const global = join(root, 'global.gitconfig');
+        await write(global, '[core]\n\thooksPath = .githooks\n');
+        const before = process.env['GIT_CONFIG_GLOBAL'];
+        process.env['GIT_CONFIG_GLOBAL'] = global;
+        try {
+          expect(readonly(await mountOf(src, sandboxDir))).toEqual(['.git', '.githooks']);
+        } finally {
+          if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL'];
+          else process.env['GIT_CONFIG_GLOBAL'] = before;
+        }
+      });
+
+      it('ignores paths under .git and outside the work tree, and booleans', async () => {
+        const { src, sandboxDir } = await setup();
+        git(src, 'config', 'core.hooksPath', '.git/hooks');
+        git(src, 'config', 'core.fsmonitor', 'true');
+        git(src, 'config', 'core.pager', '/usr/bin/less');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toEqual(['.git']);
+        expect(r.warnings.join('\n')).not.toMatch(/core\./);
+      });
+
+      it('includes: a missing file is a warning, an empty one is protected, a condition does not matter', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'empty.gitconfig'), '');
+        await write(join(src, 'cfg/branch.gitconfig'), '');
+        git(src, 'config', 'include.path', '../missing.gitconfig');
+        git(src, 'config', '--add', 'include.path', '../empty.gitconfig');
+        git(src, 'config', 'includeIf.onbranch:never-checked-out.path', '../cfg/branch.gitconfig');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(['.git', 'cfg', 'empty.gitconfig'].sort());
+        expect(r.warnings.join('\n')).toMatch(
+          /include\.path points to missing\.gitconfig .*does not exist yet/,
+        );
+      });
+
+      it('warns about a top-level symbolic link on the way, and protects what it points to', async () => {
+        const { root, src, sandboxDir } = await setup();
+        const outside = join(root, 'outside-hooks');
+        await write(join(outside, 'pre-commit'), '#!/bin/sh\n');
+        await symlink(outside, join(src, '.husky'));
+        await write(join(src, 'tools/pre-commit'), '#!/bin/sh\n');
+        await symlink('tools', join(src, 'hooks'));
+        git(src, 'config', 'core.hooksPath', '.husky');
+        git(src, 'config', 'core.fsmonitor', './hooks/pre-commit');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(['.git', 'tools'].sort());
+        const w = r.warnings.join('\n');
+        expect(w).toMatch(/\.husky is a symbolic link .*core\.hooksPath/);
+        expect(w).toMatch(/hooks is a symbolic link .*core\.fsmonitor/);
+      });
+
+      it('reads quoted paths, every path word of a command, and more command keys', async () => {
+        const { src, sandboxDir } = await setup();
+        for (const d of ['my tools', 'a', 'b', 'c', 'd', 'e', 'f'])
+          await write(join(src, d, 'x.sh'), '#!/bin/sh\n');
+        git(src, 'config', 'core.fsmonitor', '"./my tools/x.sh" --flag');
+        git(src, 'config', 'alias.st', '!sh a/x.sh');
+        git(src, 'config', 'core.gitProxy', 'b/x.sh');
+        git(src, 'config', 'difftool.t.cmd', 'c/x.sh "$LOCAL" "$REMOTE"');
+        git(src, 'config', 'gpg.ssh.defaultKeyCommand', 'd/x.sh');
+        git(src, 'config', 'remote.origin.uploadpack', 'e/x.sh');
+        git(src, 'config', 'submodule.s.update', '!f/x.sh');
+        git(src, 'config', 'alias.lg', 'log --format=%h/%s');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(
+          ['.git', 'my tools', 'a', 'b', 'c', 'd', 'e', 'f'].sort(),
+        );
+      });
+
+      it('reads the worktree config and global includes that depend on the repository', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, 'wt/x.sh'), '#!/bin/sh\n');
+        await write(join(src, 'inc/x.sh'), '#!/bin/sh\n');
+        await write(join(root, 'cond.gitconfig'), '[core]\n\tpager = ./inc/x.sh\n');
+        git(src, 'config', 'extensions.worktreeConfig', 'true');
+        git(src, 'config', '--worktree', 'core.editor', './wt/x.sh');
+        const global = join(root, 'global2.gitconfig');
+        await write(
+          global,
+          `[includeIf "gitdir:${src}/"]\n\tpath = ${join(root, 'cond.gitconfig')}\n`,
+        );
+        const before = process.env['GIT_CONFIG_GLOBAL'];
+        process.env['GIT_CONFIG_GLOBAL'] = global;
+        try {
+          expect(readonly(await mountOf(src, sandboxDir)).sort()).toEqual(
+            ['.git', 'inc', 'wt'].sort(),
+          );
+        } finally {
+          if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL'];
+          else process.env['GIT_CONFIG_GLOBAL'] = before;
+        }
+      });
+
+      it('protects the top-level entry when a link below it is on the way, also to outside', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, 'hooks-real/pre-commit'), '#!/bin/sh\n');
+        await mkdir(join(src, 'tools'));
+        await symlink('../hooks-real', join(src, 'tools/hooks'));
+        await write(join(root, 'elsewhere/x.sh'), '#!/bin/sh\n');
+        await mkdir(join(src, 'bin'));
+        await symlink(join(root, 'elsewhere'), join(src, 'bin/ext'));
+        git(src, 'config', 'core.hooksPath', 'tools/hooks');
+        git(src, 'config', 'core.fsmonitor', './bin/ext/x.sh');
+        const r = await mountOf(src, sandboxDir);
+        // tools keeps the link tools/hooks as it is; hooks-real is what it points to
+        expect(readonly(r).sort()).toEqual(['.git', 'bin', 'hooks-real', 'tools'].sort());
+      });
+
+      it('more keys that run commands, paths after "=", and aliases', async () => {
+        const { src, sandboxDir } = await setup();
+        for (const d of ['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9', 'tpl', 'docs'])
+          await write(join(src, d, 'x.sh'), '#!/bin/sh\n');
+        git(src, 'config', 'hook.lint.command', './k1/x.sh');
+        git(src, 'config', 'core.alternateRefsCommand', './k2/x.sh');
+        git(src, 'config', 'guitool.t.cmd', './k3/x.sh');
+        git(src, 'config', 'sendemail.toCmd', './k4/x.sh');
+        git(src, 'config', 'sendemail.work.sendmailCmd', './k5/x.sh');
+        git(src, 'config', 'core.sshCommand', 'ssh -o ProxyCommand=./k6/x.sh');
+        git(src, 'config', '--add', 'remote.o.receivepack', 'x -oProxyCommand=./k7/x.sh');
+        git(src, 'config', 'alias.t', '!git -c core.fsmonitor=./k8/x.sh status');
+        git(src, 'config', 'alias.u', '-c core.pager=./k9/x.sh log');
+        git(src, 'config', 'init.templateDir', './tpl');
+        // aliases without "!" are git arguments: no program, no warning
+        git(src, 'config', 'alias.dd', 'diff -- docs/');
+        git(src, 'config', 'alias.lo', 'log --oneline origin/main..HEAD');
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(
+          ['.git', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9', 'tpl'].sort(),
+        );
+        expect(r.warnings.join('\n')).not.toMatch(/alias\.(dd|lo)/);
+      });
+
+      it('a global config whose include is broken still counts with its own entries', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, '.githooks/pre-commit'), '#!/bin/sh\n');
+        await write(join(src, 'team.gitconfig'), '[core\n');
+        const global = join(root, 'broken-include.gitconfig');
+        await write(
+          global,
+          `[core]\n\thooksPath = .githooks\n[includeIf "gitdir:${src}/"]\n\tpath = ${join(src, 'team.gitconfig')}\n`,
+        );
+        const before = process.env['GIT_CONFIG_GLOBAL'];
+        process.env['GIT_CONFIG_GLOBAL'] = global;
+        try {
+          expect(readonly(await mountOf(src, sandboxDir)).sort()).toEqual(
+            ['.git', '.githooks', 'team.gitconfig'].sort(),
+          );
+        } finally {
+          if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL'];
+          else process.env['GIT_CONFIG_GLOBAL'] = before;
+        }
+      });
+
+      it('a readable include still counts when another include is broken', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, 'tools/x.sh'), '#!/bin/sh\n');
+        await write(join(root, 'ok.gitconfig'), '[core]\n\tfsmonitor = ./tools/x.sh\n');
+        await write(join(src, 'team.gitconfig'), '[core\n');
+        const global = join(root, 'two-includes.gitconfig');
+        await write(
+          global,
+          `[include]\n\tpath = ${join(root, 'ok.gitconfig')}\n[includeIf "gitdir:${src}/"]\n\tpath = ${join(src, 'team.gitconfig')}\n`,
+        );
+        const before = process.env['GIT_CONFIG_GLOBAL'];
+        process.env['GIT_CONFIG_GLOBAL'] = global;
+        try {
+          expect(readonly(await mountOf(src, sandboxDir))).toEqual(
+            expect.arrayContaining(['team.gitconfig', 'tools']),
+          );
+        } finally {
+          if (before === undefined) delete process.env['GIT_CONFIG_GLOBAL'];
+          else process.env['GIT_CONFIG_GLOBAL'] = before;
+        }
+      });
+
+      it('an alias without ! that sets where hooks or includes come from', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'hk/pre-commit'), '#!/bin/sh\n');
+        await write(join(src, 'inc/x.cfg'), '[core]\n');
+        git(src, 'config', 'alias.ci', '-c core.hooksPath=hk commit');
+        // git takes only an absolute include path from -c
+        git(src, 'config', 'alias.st', `-cinclude.path=${join(src, 'inc/x.cfg')} status`);
+        expect(readonly(await mountOf(src, sandboxDir))).toEqual(
+          expect.arrayContaining(['hk', 'inc']),
+        );
+      });
+
+      it.each([
+        ['tar.tgz2.command', './tools/c.sh'],
+        ['imap.tunnel', './tools/c.sh'],
+        ['lfs.customtransfer.t.path', 'tools/c.sh'],
+        ['lfs.extension.e.clean', './tools/c.sh %f'],
+      ])('protects the program in %s', async (key, value) => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'tools/c.sh'), '#!/bin/sh\ncat\n');
+        git(src, 'config', key, value);
+        expect(readonly(await mountOf(src, sandboxDir))).toContain('tools');
+      });
+
+      it('resolves .. after a top-level link as git does', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'x/h/pre-commit'), '#!/bin/sh\n');
+        await mkdir(join(src, 'x/y'), { recursive: true });
+        await symlink('x/y', join(src, 'a'));
+        git(src, 'config', 'core.hooksPath', 'a/../h'); // git: x/y/../h = x/h
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toContain('x');
+        expect(r.warnings.join('\n')).toMatch(/\ba\b.*link|link.*\ba\b/);
+      });
+
+      it('a read-only mount needs nothing extra', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, '.husky/_/pre-commit'), '#!/bin/sh\n');
+        git(src, 'config', 'core.hooksPath', '.husky/_');
+        const r = await mountOf(src, sandboxDir, 'ro');
+        expect(r.warnings.join('\n')).not.toMatch(/hooksPath/);
+      });
+    });
+
     it('binds the source with .git read-only and records host-owned baseline', async () => {
       const { src, sandboxDir } = await setup();
       const r = await prepareWorkspace({ ...common, mode: 'mount', source: src, sandboxDir });
@@ -157,6 +432,8 @@ describe('prepareWorkspace', () => {
       });
       expect(r.record.baseline.kind).toBe('git');
       expect(r.record.manifest?.files).toBe(1);
+      // the sandbox could create a .git there: said at create
+      expect(r.warnings.join('\n')).toMatch(/can create a \.git in the project folder/);
     });
 
     it('warns about a dirty source', async () => {

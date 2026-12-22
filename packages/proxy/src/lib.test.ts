@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   blockedReason,
+  clientAllowed,
   compileAllowEntry,
   formatIp,
   isBlockedAddress,
@@ -424,6 +425,29 @@ describe('isBlockedAddress', () => {
       expect(isBlockedAddress('10.0.0.1', ['garbage', '10.0.0.0/33', '::/129'])).toBe(true);
     });
   });
+
+  describe('hostNetworks', () => {
+    const host = ['203.0.113.7/32', '198.51.100.0/24', '2001:db8:1::/64'];
+    it('blocks public addresses and prefixes of the host', () => {
+      expect(blockedReason('203.0.113.7', [], host)).toBe('host network');
+      expect(blockedReason('198.51.100.200', [], host)).toBe('host network');
+      expect(blockedReason('2001:db8:1::abcd', [], host)).toBe('host network');
+    });
+    it('leaves other public addresses alone', () => {
+      expect(isBlockedAddress('203.0.113.8', [], host)).toBe(false);
+      expect(isBlockedAddress('2001:db8:2::1', [], host)).toBe(false);
+    });
+    it('also covers the IPv4 address embedded in IPv6 forms', () => {
+      expect(blockedReason('::ffff:203.0.113.7', [], host)).toBe('host network (embedded in IPv6)');
+      expect(isBlockedAddress('64:ff9b::cb00:7107', [], host)).toBe(true);
+    });
+    it('can be re-allowed by an explicit exception', () => {
+      expect(isBlockedAddress('203.0.113.7', ['203.0.113.7/32'], host)).toBe(false);
+    });
+    it('ignores invalid entries', () => {
+      expect(isBlockedAddress('203.0.113.7', [], ['garbage', '203.0.113.7/33'])).toBe(false);
+    });
+  });
 });
 
 describe('ip + cidr helpers', () => {
@@ -481,12 +505,22 @@ describe('validateProxyConfig', () => {
       ok: true,
       config: {
         listen: { host: '0.0.0.0', port: 3128 },
+        clients: [],
         allow: ['example.com'],
         blockPrivate: true,
         privateExceptions: [],
+        hostNetworks: [],
         injections: [],
       },
     });
+  });
+
+  it('accepts hostNetworks', () => {
+    const r = validateProxyConfig({
+      ...minimal,
+      hostNetworks: ['203.0.113.7/32', '2001:db8::/64'],
+    });
+    expect(r.ok && r.config.hostNetworks).toEqual(['203.0.113.7/32', '2001:db8::/64']);
   });
 
   it('accepts the contract example', () => {
@@ -514,6 +548,16 @@ describe('validateProxyConfig', () => {
     ['port string', { allow: [], listen: { port: '3128' } }],
     ['blockPrivate not boolean', { allow: [], blockPrivate: 'yes' }],
     ['bad CIDR', { allow: [], privateExceptions: ['10.0.0.0/40'] }],
+    ['hostNetworks not array', { allow: [], hostNetworks: '203.0.113.0/24' }],
+    ['bad hostNetworks CIDR', { allow: [], hostNetworks: ['203.0.113.0/40'] }],
+    [
+      'too many hostNetworks',
+      { allow: [], hostNetworks: Array.from({ length: 1025 }, () => '203.0.113.7/32') },
+    ],
+    // core/src/policy/engine.test.ts refuses the same entries before they reach the proxy
+    ['CIDR prefix with leading zero', { allow: [], privateExceptions: ['10.0.0.0/08'] }],
+    ['IPv6 zone id', { allow: [], privateExceptions: ['fe80::1%eth0'] }],
+    ['IPv6 zone id with prefix', { allow: [], privateExceptions: ['fe80::1%eth0/64'] }],
     ['injection missing fields', { allow: [], injections: [{ host: 'a.com' }] }],
     [
       'injection wildcard host',
@@ -598,5 +642,36 @@ describe('validateProxyConfig', () => {
     });
     expect(r.ok).toBe(false);
     expect(JSON.stringify(r)).not.toContain(secret);
+  });
+});
+
+describe('clients (who may use the proxy)', () => {
+  it('validates the client CIDRs', () => {
+    const ok = validateProxyConfig({ allow: [], clients: ['172.27.0.0/16', 'fd00::/64'] });
+    expect(ok.ok && ok.config.clients).toEqual(['172.27.0.0/16', 'fd00::/64']);
+    for (const bad of [['nope'], 'x', [1], ['10.0.0.0/33']]) {
+      const r = validateProxyConfig({ allow: [], clients: bad });
+      expect(r.ok, JSON.stringify(bad)).toBe(false);
+    }
+    expect(validateProxyConfig({ allow: [], clients: Array(65).fill('10.0.0.0/8') }).ok).toBe(
+      false,
+    );
+  });
+
+  it('admits only addresses inside the client networks', () => {
+    const c = ['172.27.0.0/16'];
+    expect(clientAllowed('172.27.0.3', c)).toBe(true);
+    expect(clientAllowed('::ffff:172.27.0.3', c)).toBe(true);
+    expect(clientAllowed('172.18.0.1', c)).toBe(false); // the host on the egress network
+    expect(clientAllowed('172.18.0.5', c)).toBe(false); // another proxy
+    expect(clientAllowed('127.0.0.1', c)).toBe(false);
+    expect(clientAllowed('::1', c)).toBe(false);
+    expect(clientAllowed(undefined, c)).toBe(false);
+    expect(clientAllowed('garbage', c)).toBe(false);
+  });
+
+  it('without client networks everyone who reaches the proxy may use it (VM backend, tests)', () => {
+    expect(clientAllowed('127.0.0.1', [])).toBe(true);
+    expect(clientAllowed(undefined, [])).toBe(true);
   });
 });

@@ -21,6 +21,8 @@ describe('config', () => {
       execTimeoutMs: 120000,
       approvalWaitMs: 30000,
       approvalTtlMs: 15 * 60_000,
+      maxSnapshotsPerSandbox: 10,
+      maxPendingApprovals: 10,
     });
     expect(cfg.logs.retentionDays).toBe(3);
     expect(cfg.defaults.template).toBeUndefined();

@@ -1010,6 +1010,29 @@ describe('network', () => {
         'not a valid',
       );
     });
+    it('use the grammar of the proxy: no leading zero in the prefix, no IPv6 zone', () => {
+      // packages/proxy/src/lib.test.ts checks the same entries against the proxy's parser.
+      for (const bad of ['10.0.0.0/08', 'fe80::1%eth0', 'fe80::1%eth0/64']) {
+        expectDeny(
+          run({}, { network: { mode: 'allowlist', allow: [], privateExceptions: [bad] } }),
+          'not a valid',
+        );
+      }
+      for (const good of ['10.0.0.0/8', '10.0.0.0/0', 'fd00::/8', '192.168.1.20']) {
+        expectInvariant(
+          {},
+          { network: { mode: 'allowlist', allow: [], privateExceptions: [good] } },
+          'private_address',
+        );
+      }
+    });
+    it('name the risk to the machine itself for ranges that cover container networks', () => {
+      const r = run(
+        {},
+        { network: { mode: 'allowlist', allow: [], privateExceptions: ['172.16.0.0/12'] } },
+      );
+      expect(JSON.stringify(r)).toContain('also reaches the machine the sandbox runs on');
+    });
   });
 });
 
