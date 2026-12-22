@@ -11,6 +11,7 @@ import {
   TEST_SOCKET,
   dockerEnabled,
   newProvider,
+  CLEANUP_TIMEOUT_MS,
   sweepTestObjects,
 } from './__tests__/harness.js';
 import { PROXY_CONFIG_DIR, PROXY_USER_UID, defaultProxyAssets } from './proxy.js';
@@ -106,7 +107,7 @@ describe.skipIf(!dockerEnabled || !proxyAvailable)('updateNetwork (real docker)'
     for (const id of ids) await provider.remove(id).catch(() => undefined);
     await upstream?.remove({ force: true, v: true }).catch(() => undefined);
     await sweepTestObjects();
-  }, 120_000);
+  }, CLEANUP_TIMEOUT_MS);
 
   it('the proxy of an older abox (config without clients) gets a config it can read', async () => {
     const s = await create(withException([UP_A]));

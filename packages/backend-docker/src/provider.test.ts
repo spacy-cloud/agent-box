@@ -15,6 +15,7 @@ import {
   TEST_SOCKET,
   dockerEnabled,
   newProvider,
+  CLEANUP_TIMEOUT_MS,
   sweepTestObjects,
   Tracker,
 } from './__tests__/harness.js';
@@ -51,7 +52,7 @@ describe.skipIf(!dockerEnabled)('DockerProvider (real docker)', () => {
     await track.cleanup();
     await sweepTestObjects();
     await fs.rm(tmp, { recursive: true, force: true });
-  }, 120_000);
+  }, CLEANUP_TIMEOUT_MS);
 
   // -------------------------------------------------------------------------
   describe('prepare / images', () => {

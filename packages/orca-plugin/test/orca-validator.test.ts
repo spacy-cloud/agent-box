@@ -55,7 +55,8 @@ describe.skipIf(!bundle)('Orca bundle validator', () => {
         });
       },
     });
-    await new Promise((r) => setTimeout(r, 30));
+    // many short waits, not one long one: see `tick` in panel.test.ts
+    for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 1));
     const doc = dom.window.document as Document;
     expect(
       doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content'),

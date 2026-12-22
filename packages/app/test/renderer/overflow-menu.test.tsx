@@ -117,6 +117,19 @@ describe('OverflowMenu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  it('closes on a vertical scroll and on resize', () => {
+    const { trigger } = setup();
+    let top = 50;
+    trigger.getBoundingClientRect = () => new DOMRect(100, top, 32, 32);
+    fireEvent.click(trigger);
+    top = 20;
+    fireEvent.scroll(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(trigger);
+    fireEvent(window, new Event('resize'));
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
   it('Tab closes it and continues from the button', () => {
     const { trigger } = setup();
     fireEvent.click(trigger);

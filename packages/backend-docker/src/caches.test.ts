@@ -10,6 +10,7 @@ import {
   TEST_SOCKET,
   dockerEnabled,
   newProvider,
+  CLEANUP_TIMEOUT_MS,
   sweepTestObjects,
   Tracker,
 } from './__tests__/harness.js';
@@ -65,7 +66,7 @@ describe.skipIf(!dockerEnabled)('package cache volumes (real docker)', () => {
   afterAll(async () => {
     await track.cleanup();
     await sweepTestObjects();
-  }, 120_000);
+  }, CLEANUP_TIMEOUT_MS);
 
   it('mounts a writable volume for the sandbox user, with its parents, and keeps it after the sandbox is gone', async () => {
     const store = mount('store', '/home/dev/.local/share/tool/store');

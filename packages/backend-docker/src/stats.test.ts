@@ -1,7 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PreparedImage, ResolvedTemplate } from '@abox/core';
 import { MiB, makeSpec, makeTemplate } from './__tests__/helpers.js';
-import { Tracker, dockerEnabled, newProvider, sweepTestObjects } from './__tests__/harness.js';
+import {
+  Tracker,
+  dockerEnabled,
+  newProvider,
+  CLEANUP_TIMEOUT_MS,
+  sweepTestObjects,
+} from './__tests__/harness.js';
 import { usageFromEngineStats } from './stats.js';
 import type { EngineStats } from './stats.js';
 
@@ -101,7 +107,7 @@ describe.skipIf(!dockerEnabled)('DockerProvider.stats (real docker)', () => {
   afterAll(async () => {
     await track.cleanup();
     await sweepTestObjects();
-  }, 120_000);
+  }, CLEANUP_TIMEOUT_MS);
 
   it('reports cpu, memory and pids of a busy running sandbox and rejects a stopped one', async () => {
     expect(provider.capabilities().stats).toBe(true);
