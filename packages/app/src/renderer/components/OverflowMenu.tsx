@@ -41,6 +41,8 @@ export function OverflowMenu(props: {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  /** Where the button was when the menu was placed. */
+  const placedAt = useRef({ x: 0, y: 0 });
 
   const close = useCallback((restoreFocus: boolean) => {
     setOpen(false);
@@ -53,6 +55,7 @@ export function OverflowMenu(props: {
     const btn = trigger.current;
     if (!open || !el || !btn) return;
     const r = btn.getBoundingClientRect();
+    placedAt.current = { x: r.left, y: r.top };
     const m = el.getBoundingClientRect();
     const below = r.bottom + 4;
     const top =
@@ -74,7 +77,7 @@ export function OverflowMenu(props: {
     (target ?? menu.current)?.focus();
   }, [open, start]);
 
-  // Close on a click outside, on resize and when something scrolls (the menu does not follow the button).
+  // Close on a click outside, on resize and when the button scrolls away (the menu does not follow it).
   useEffect(() => {
     if (!open) return;
     const onPointer = (e: Event) => {
@@ -84,6 +87,11 @@ export function OverflowMenu(props: {
     };
     const onScroll = (e: Event) => {
       if (e.target instanceof Node && menu.current?.contains(e.target)) return;
+      // Browsers report a scroll later than it happens: the one that brought the button into view
+      // (focus, a click) can arrive when the menu is open already. Elsewhere it does not matter.
+      const r = trigger.current?.getBoundingClientRect();
+      const { x, y } = placedAt.current;
+      if (r && Math.abs(r.left - x) < 1 && Math.abs(r.top - y) < 1) return;
       setOpen(false);
     };
     const onResize = () => setOpen(false);
