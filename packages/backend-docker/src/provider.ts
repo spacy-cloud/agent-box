@@ -918,6 +918,18 @@ export class DockerProvider implements SandboxProvider {
     return info;
   }
 
+  async createdEnv(id: SandboxId): Promise<Record<string, string>> {
+    return this.guard(async () => {
+      const c = await this.load(id);
+      return Object.fromEntries(
+        (c.Config.Env ?? []).map((e) => {
+          const eq = e.indexOf('=');
+          return eq < 0 ? [e, ''] : [e.slice(0, eq), e.slice(eq + 1)];
+        }),
+      );
+    });
+  }
+
   async inspect(id: SandboxId): Promise<SandboxInfo> {
     return this.guard(async () => await this.toInfo(await this.load(id)));
   }

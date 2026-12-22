@@ -627,6 +627,11 @@ export class FakeProvider implements SandboxProvider {
     };
   }
 
+  createdEnv(id: SandboxId): Promise<Record<string, string>> {
+    this.get(id);
+    return Promise.resolve({ ...this.specs.find((s) => s.id === id)?.env });
+  }
+
   inspect(id: SandboxId): Promise<SandboxInfo> {
     return Promise.resolve(this.info(this.get(id)));
   }

@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '../../config/config.js';
 import type { Abox } from '../abox.js';
@@ -356,6 +358,44 @@ describe('the login the sandbox got (token warnings)', () => {
     const view = JSON.stringify(await a.inspectSandbox(HUMAN, id));
     expect(view).not.toContain(TOKEN.slice(13, 30));
     expect(view).not.toContain(renewed.slice(13, 30));
+  });
+
+  it('masks the token a sandbox was created with, also after the keyring got a new one', async () => {
+    const renewed = `sk-ant-oat01-${'r'.repeat(95)}`;
+    const a = await setup({
+      fake: { execHandler: () => ({ stdout: `old ${TOKEN}\nnew ${renewed}\n` }) },
+    });
+    const id = await claudeBox(a);
+    const backend = fakeOf(env);
+    await env.secrets.set!('claude-code-oauth-token', renewed);
+    a.close();
+    // another process, which never saw the old value
+    abox = await openAbox(env, { providers: { docker: () => backend } });
+    const r = await abox.exec(HUMAN, id, { command: 'env' });
+    expect(JSON.stringify(r)).toContain('old ***');
+    expect(JSON.stringify(r)).not.toContain(TOKEN.slice(13, 30));
+    expect(JSON.stringify(r)).not.toContain(renewed.slice(13, 30));
+  });
+
+  it('keeps no fingerprint of a value that could be guessed', async () => {
+    const stored = async (token: string): Promise<string> => {
+      const a = await setup({ token });
+      await claudeBox(a);
+      a.close();
+      abox = undefined;
+      let all = '';
+      for (const e of readdirSync(env.aboxHome, { withFileTypes: true, recursive: true }))
+        if (e.isFile()) all += readFileSync(join(e.parentPath, e.name), 'latin1');
+      env.cleanup();
+      return all;
+    };
+    expect(await stored(TOKEN)).toMatch(/"fingerprint":"[0-9a-f]{32}"/);
+    for (const token of ['a-password', TOKEN.slice(0, 30)]) {
+      const state = await stored(token);
+      expect(state).toContain('claudeAuth');
+      expect(state).not.toContain('"fingerprint"');
+    }
+    env = makeEnv();
   });
 
   it('follows the env mapping in config.yaml (an API key as ANTHROPIC_API_KEY is fine)', async () => {

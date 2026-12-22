@@ -4,6 +4,7 @@ import {
   CLAUDE_AUTH_ENVS,
   type ClaudeAuthRecord,
   claudeAuthFingerprint,
+  claudeAuthHasFingerprint,
   claudeAuthShape,
 } from '../agents/claude.js';
 import { AboxError, isAboxError } from '../errors.js';
@@ -759,6 +760,7 @@ export async function createSandbox(
       inject: s.inject,
       hosts: s.hosts,
       ...(s.path ? { path: s.path } : {}),
+      ...(s.inject === 'env' ? { env: I.config.secrets?.[s.ref]?.env ?? envNameFor(s.ref) } : {}),
     })),
     requestHash,
     effectiveRequestHash,
@@ -963,13 +965,16 @@ export async function createSandbox(
         const env = I.config.secrets?.[s.ref]?.env ?? envNameFor(s.ref);
         const v = envSecrets[env];
         if (v !== undefined && (CLAUDE_AUTH_ENVS as readonly string[]).includes(env)) {
+          const shape = claudeAuthShape(v);
           const salt = randomBytes(16).toString('hex');
           claudeAuth.push({
             ref: s.ref,
             env,
-            ...claudeAuthShape(v),
-            salt,
-            fingerprint: claudeAuthFingerprint(v, salt),
+            ...shape,
+            // a short value could be guessed from its fingerprint
+            ...(claudeAuthHasFingerprint(shape)
+              ? { salt, fingerprint: claudeAuthFingerprint(v, salt) }
+              : {}),
           });
         }
       }

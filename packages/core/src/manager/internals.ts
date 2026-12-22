@@ -9,6 +9,7 @@ import { ensureDirs, resolvePaths } from '../config/paths.js';
 import type { AboxPaths } from '../config/paths.js';
 import type { HostLiveResult } from '../hosts/live.js';
 import type { ProviderFactory, SandboxProvider } from '../provider.js';
+import { envNameFor } from '../secrets/inject.js';
 import { LibsecretStore } from '../secrets/libsecret.js';
 import type { SecretStore } from '../secrets/store.js';
 import { sha256Hex } from '../state/canonical.js';
@@ -87,7 +88,14 @@ export interface StoredEffective {
   mounts: Array<{ hostPath: string; target: string; access: string }>;
   resources: { cpus: number; memoryBytes: number; ttlMs: number; pids?: number };
   /** Named `keyringRefs` on purpose: a key called `secrets` would be redacted by the state layer. */
-  keyringRefs: Array<{ ref: string; inject: string; hosts: string[]; path?: string }>;
+  keyringRefs: Array<{
+    ref: string;
+    inject: string;
+    hosts: string[];
+    path?: string;
+    /** `inject: env`: the variable it was given in (absent in records of older versions). */
+    env?: string;
+  }>;
   /** Hash of the create request as sent (`requestId` idempotency, fast path). */
   requestHash?: string;
   /** Hash of the effective create request (template resolved, overrides merged); equivalent requests share it. */
@@ -142,6 +150,8 @@ export class Internals {
   readonly providerFactories: Partial<Record<BackendKind, ProviderFactory>>;
   readonly secretStore: SecretStore;
   readonly knownSecrets: Set<string>;
+  /** Per sandbox: the secret values it was created with, once they were read (`secretValuesOf`). */
+  private readonly createdSecrets = new Map<string, string[]>();
   policy: Policy;
   policyText: string;
   private readonly hostResolverFn: HostResolver | undefined;
@@ -734,7 +744,11 @@ export class Internals {
     for (const v of values) if (typeof v === 'string' && v.length >= 4) this.knownSecrets.add(v);
   }
 
-  /** Values of the secrets referenced by a sandbox, fetched from the keyring (best effort, never throws). */
+  /**
+   * Values of the secrets referenced by a sandbox (best effort, never throws): the ones in the
+   * keyring now and the ones the sandbox was created with, which it keeps when the keyring gets new
+   * ones (a renewed token).
+   */
   async secretValuesOf(rec: SandboxRecord): Promise<string[]> {
     const refs = (rec.effective as StoredEffective | null)?.keyringRefs ?? [];
     if (refs.length === 0) return [...this.knownSecrets];
@@ -747,8 +761,33 @@ export class Internals {
         /* keyring locked or unavailable: masking is best effort */
       }
     }
+    values.push(...(await this.createdSecretValues(rec, refs)));
     this.noteSecrets(values);
     return [...new Set([...values, ...this.knownSecrets])];
+  }
+
+  /**
+   * `inject: env` only. An `inject: file` secret could only be read back from the sandbox, which can
+   * change the file and with it choose what gets masked in an approval the human sees.
+   */
+  private async createdSecretValues(
+    rec: SandboxRecord,
+    refs: StoredEffective['keyringRefs'],
+  ): Promise<string[]> {
+    const cached = this.createdSecrets.get(rec.id);
+    if (cached) return cached;
+    const inEnv = refs.filter((r) => r.inject === 'env');
+    if (inEnv.length === 0) return [];
+    try {
+      const env = await (await this.providerForRecord(rec)).createdEnv?.(rec.id);
+      const values = inEnv
+        .map((r) => env?.[r.env ?? this.config.secrets?.[r.ref]?.env ?? envNameFor(r.ref)])
+        .filter((v) => v !== undefined);
+      this.createdSecrets.set(rec.id, values);
+      return values;
+    } catch {
+      return []; // backend unreachable: tried again next time
+    }
   }
 
   // -- views ------------------------------------------------------------------------------------------------

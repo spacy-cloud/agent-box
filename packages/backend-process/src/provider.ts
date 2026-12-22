@@ -599,6 +599,11 @@ export class ProcessProvider implements SandboxProvider {
     }
   }
 
+  async createdEnv(id: SandboxId): Promise<Record<string, string>> {
+    const { short } = await this.load(id);
+    return this.layout.readEnv(short);
+  }
+
   async readFile(
     id: SandboxId,
     sandboxPath: string,

@@ -332,7 +332,8 @@ export interface ClaudeAuthRecord extends ClaudeAuthShape {
   env: string;
   /**
    * Random per sandbox, and `claudeAuthFingerprint(value, salt)`: tells a renewed token of the same
-   * kind and length from the old one. Absent in records written before it was added.
+   * kind and length from the old one. Absent in records written before it was added, and for values
+   * that `claudeAuthHasFingerprint` excludes.
    */
   salt?: string;
   fingerprint?: string;
@@ -344,11 +345,19 @@ export interface ClaudeAuthCurrent extends ClaudeAuthShape {
 }
 
 /**
- * Salted SHA-256 of a value, 128 bits in hex. Only ever stored for values that are long random
- * tokens; it lets abox tell whether the keyring still holds what a sandbox got, nothing more.
+ * Salted SHA-256 of a value, 128 bits in hex. Only stored where `claudeAuthHasFingerprint` holds;
+ * it lets abox tell whether the keyring still holds what a sandbox got, nothing more.
  */
 export function claudeAuthFingerprint(value: string, salt: string): string {
   return createHash('sha256').update(salt).update('\0').update(value).digest('hex').slice(0, 32);
+}
+
+/**
+ * May a fingerprint of this value be stored? Only of a long token with a known prefix, which is
+ * random: anything else (a password, a token cut off early) could be guessed offline from the state.
+ */
+export function claudeAuthHasFingerprint(shape: ClaudeAuthShape): boolean {
+  return shape.kind !== 'other' && shape.length >= 60;
 }
 
 /** Tokens from `claude setup-token` are longer than this; a shorter one was cut off when pasted. */
