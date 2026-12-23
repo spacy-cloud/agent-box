@@ -220,4 +220,21 @@ export const GUARD_CASES: [command: string, refused: boolean][] = [
   T(`cd ${D}; echo [[ x ]] > policy.yaml`),
   T(`cd ${D}; echo '*(' '?+' '[a' '*\\' > policy.yaml`),
   F(`cd ${D}; echo '[[' '*(' '?+' '*\\'; [[ -f policy.yaml ]] && ls`),
+  // of two values the one that is nearer to the policy stays
+  T(`if a; then P=${P}; else P=/tmp/x; fi; cp x "$P"`),
+  T(`if a; then P=${P}; elif b; then P=/tmp/x; fi; cp x "$P"`),
+  T(`case $1 in a) P=${P};; *) P=/tmp/x;; esac; cp x "$P"`),
+  T(`P=${P}; P=/tmp/x | cat; cp x "$P"`),
+  T(`P=${P}; P=/tmp/x & cp x "$P"`),
+  T(`D=~/.config; [ -d "$D/abox" ] && D="$D/abox"; cp x "$D/policy.yaml"`),
+  T(`f=config.yaml; if a; then f=policy.yaml; fi; rm ${D}/$f`),
+  F(`if a; then P=/tmp/a; else P=/tmp/b; fi; cp x "$P"; abox ls`),
+  F(`for f in ${D}/*.yaml; do cat "$f"; done && for f in /tmp/a /tmp/b; do rm "$f"; done`),
+  // the same text in another directory
+  T(`bash -c 'sh -c "rm policy.yaml"; cd ${D}; sh -c "rm policy.yaml"'`),
+  F(`echo 'sh b.sh' > a.sh; echo 'sh a.sh; abox ls' > b.sh; sh a.sh`),
+  // a substitution as a part of a string, defaults in defaults
+  T(`python3 -c "open('$(dirname ${P})/policy.yaml','w')"`),
+  T(`rm "\${A-${D}}/policy.yaml"`),
+  T(`rm "\${A:-\${B:-${D}}}/policy.yaml"`),
 ];

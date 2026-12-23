@@ -126,13 +126,12 @@ shell_commands() {
     function dec(t) { gsub(/\006/, " ", t); gsub(/\007/, "\n", t); return t }
     # text that a shell runs: taken apart after the command itself. The line \005+N marks where it
     # was found, \005=N where its commands start.
-    function enq(t) {
+    function enq(t,    a) {
       qsize += length(t)
       if (gen >= 32 || qn >= 20000 || qsize > 1048576) { deep = 1; return }
-      # a script that calls itself is taken apart once
-      if (gen && (t in QS)) return
-      QS[t] = 1
-      Q[++qn] = t; QG[qn] = gen + 1
+      # a script that calls itself, also through another one, is not taken apart again
+      for (a = gen ? qi : 0; a; a = QP[a]) if (Q[a] == t) return
+      Q[++qn] = t; QG[qn] = gen + 1; QP[qn] = gen ? qi : 0
       printf "\005+%d\n", qn
     }
     function isshell(c) { return c ~ /^(sh|bash|dash|zsh|ksh|ash|mksh|busybox|fish|su|rbash|at|batch|[$]0|[$][{]?(shell|bash)([:-].*)?)[}]?$/ }
@@ -630,7 +629,7 @@ shell_commands() {
     }
     END {
       whole(s, 0)
-      for (qi = 1; qi <= qn && !deep; qi++) { gen = QG[qi]; printf "\005=%d\n", qi; whole(Q[qi], 50); delete Q[qi] }
+      for (qi = 1; qi <= qn && !deep; qi++) { gen = QG[qi]; printf "\005=%d\n", qi; whole(Q[qi], 50) }
       if (deep) print "\003DEEP"
       if (open) print "\003OPEN"
       print "\003END"
@@ -780,10 +779,12 @@ refused() {
     # --- names that stand for a path: variables, what a command writes ---
     function known(v) { v = tolower(v); return length(v) < 300 && (index(v, "abox") || index(v, "config") || index(v, "policy")) }
     function setv(name, v) { if (known(v)) { V[name] = v; if (name != "_") vn = 1 } else delete V[name] }
-    # the same where the assignment may not run, or runs in another shell: a value that names the
-    # policy stays
+    # how near to the policy file a value is: the file, its directory or bare name, a part of the path
+    function near(v) { return isp(v) ? 3 : isdir(v) || hits(tolower(v)) ? 2 : known(v) ? 1 : 0 }
+    # the same where the assignment may not run, or runs in another shell: the value stays that is
+    # nearer to the policy
     function assign(name, v) {
-      if (name in V && (maybe || BC[nest] || lev != VL[name] || BK[nest] != VB[name]) && !isp(v)) return
+      if (name in V && (maybe || apart || BC[nest] || lev != VL[name] || BK[nest] != VB[name]) && near(v) < near(V[name])) return
       setv(name, v); VL[name] = lev; VB[name] = BK[nest]
     }
     # the blocks (if, loops, groups, case) around the simple command A[1..n]
@@ -821,8 +822,9 @@ refused() {
           o = o ((o ~ /\/$/ && o !~ /^(~|[$][{]?HOME[}]?)\/$/ && v ~ /^[\/~$]/) ? base(v) : v)
         } else if (br && rest ~ /^:?-[^}]*[}]/ && known(substr(rest, index(rest, "-") + 1, index(rest, "}") - index(rest, "-") - 1))) {
           # ${name:-default}
+          # (put back: the default may hold another one)
           j = index(rest, "-"); v = substr(rest, j + 1, index(rest, "}") - j - 1)
-          o = o substr(w, 1, RSTART - 1) v; w = substr(rest, index(rest, "}") + 1); changed = 1
+          o = o substr(w, 1, RSTART - 1); w = v substr(rest, index(rest, "}") + 1); changed = 1
         } else { o = o substr(w, 1, RSTART + RLENGTH - 1); w = rest }
       }
       return changed ? norm(o w) : o w
@@ -975,6 +977,8 @@ refused() {
       human("host", "add set rm remove trust forget-key import-ssh-config", "changing abox hosts or their keys")
       split("create run agent apply setup extend template exec process", y, " ")
       for (i in y) yes[y[i]] = 1
+      split("if while until { for select case then else elif do fi done esac }", y, " ")
+      for (i in y) block[y[i]] = 1
     }
     function human(group, verbs, t,    v, i) { what[group] = t; split(verbs, v, " "); for (i in v) verb[group " " v[i]] = 1 }
     function found(t) { print t; exit }
@@ -995,15 +999,15 @@ refused() {
       # nothing here to look at: the common case
       low = tolower($0)
       nm = ((lev + 1) in NM) ? NM[lev + 1] : (lev >= 50 ? qnm : "")
-      if (!rel && !vn && nm == "" && !index(low, "abox") && !index(low, "cd") && !index(low, "pushd") && !index(low, "popd") && !index(low, "config") && !index(low, "policy") && !index(low, "yes") && !(lev in NM) && !(("_" in V) && low ~ /[$][{]?_|!/)) { delete YS[lev]; delete V["_"]; next }
+      if (!rel && !vn && nm == "" && !index(low, "abox") && !index(low, "cd") && !index(low, "pushd") && !index(low, "popd") && !index(low, "config") && !index(low, "policy") && !index(low, "yes") && !($f in block) && !(lev in NM) && !(("_" in V) && low ~ /[$][{]?_|!/)) { delete YS[lev]; delete V["_"]; next }
       na = 0; nr = 0
       for (i = f; i <= NF; i++) {
         if ($i == "\004<") { i++; continue }
         w = $i
         if (w == "\004>") w = $(++i)
-        if (index(w, "$") && (vn || ("_" in V) || index(w, ":-"))) w = expand(w)
+        if (index(w, "$") && (vn || ("_" in V) || index(w, "-"))) w = expand(w)
         # $(realpath ...)
-        if (nm != "" && w ~ /[\047"]_[\047"]/) sub(/_/, nm, w)
+        if (nm != "" && match(w, /[\047"][<>+ \006]*_[\047"\/]/)) w = substr(w, 1, RSTART + RLENGTH - 3) nm substr(w, RSTART + RLENGTH - 1)
         if (nm != "" && w ~ /^([A-Za-z_][A-Za-z0-9_]*=)?_(\/|$)/) { j = index(w, "=") ; if (substr(w, 1, j + 1) ~ /=_$|^_$/) w = substr(w, 1, j) nm substr(w, j + 2) }
         if ($(i - 1) == "\004>" && i > f) R[++nr] = w; else A[++na] = w
       }
@@ -1023,7 +1027,8 @@ refused() {
         w = ""
         for (i = k + 3; i <= na; i++) if (isp(A[i]) || (known(A[i]) && (w == "" || (index(A[i], "policy") && !isp(w))))) w = A[i]
         # (the list is set before the loop, where the loop itself is)
-        nest--; assign(A[k + 1], w); nest++
+        # (a loop after && has the new value inside)
+        nest--; maybe = 0; assign(A[k + 1], w); nest++
       }
       if (c == "read") for (i = k + 1; i <= na; i++) if (A[i] !~ /^-/) assign(A[i], (lev in NM) ? NM[lev] : "")
       if (lev in NM) {
