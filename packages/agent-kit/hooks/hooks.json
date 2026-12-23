@@ -12,7 +12,7 @@
         ]
       },
       {
-        "matcher": "Bash|Edit|MultiEdit|Write|NotebookEdit",
+        "matcher": "Bash|Monitor|Edit|MultiEdit|Write|NotebookEdit",
         "hooks": [
           {
             "type": "command",

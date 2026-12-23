@@ -128,9 +128,10 @@ Mount checks happen in the core, not in the backend.
   command in the config names (`core.fsmonitor`, pagers, editors, `diff.external`, filter, diff and
   merge drivers, difftools, credential helpers, `hook.<name>.command`, `sendemail` commands,
   `core.gitProxy`, `gpg.program`, `tar.<format>.command`, `imap.tunnel`, git-lfs transfer agents
-  and extensions, shell aliases with `!` and `-c key=value` in other aliases, also for the keys
-  below; every
-  word of the command that contains a `/` counts, also after a `=` as in `-oProxyCommand=./p`),
+  and extensions, `ext::` remotes, shell aliases with `!`, and in other aliases `-c key=value`, also
+  for the keys below, and programs that git commands are given, as in `rebase --exec ./p` or
+  `submodule foreach ./p`; every word of the command that contains a `/` counts, also after a `=`
+  as in `-oProxyCommand=./p`, after an option as in `-F./p`, after `$PWD` and inside quotes),
   `init.templateDir`, and config files that an `include` or `includeIf` names, whether they exist
   and whether the condition holds or not (a config file whose include git cannot read is still
   read without it, and the files it includes are read one by one). A `..` after a symbolic link
@@ -976,8 +977,8 @@ of this documentation; it will be published per release alongside the changelog.
   rootless engines (the forward needs a published port on a network that has a second, external
   side), and the VM forward has been tested against QEMU itself but not with a booted guest (no
   KVM on the development machine).
-- **Secret masking in output is best effort.** Known values and their base64/URL/JSON forms are
-  masked; transformed or partial values are not. `inject: env` and `inject: file` expose the
+- **Secret masking in output is best effort.** Known values (the ones in the keyring and, for
+  `inject: env`, the ones the sandbox was created with) and their base64/URL/JSON forms are masked; transformed or partial values are not. `inject: env` and `inject: file` expose the
   value to code in the sandbox by design.
 - Secrets need a Secret Service keyring; there is no fallback store.
 - **Real libsecret/KWallet is not verified in CI.** `LibsecretStore` is tested against a fake

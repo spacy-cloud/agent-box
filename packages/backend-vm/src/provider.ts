@@ -1832,6 +1832,11 @@ export class VmProvider implements SandboxProvider {
     };
   }
 
+  async createdEnv(id: SandboxId): Promise<Record<string, string>> {
+    const { short } = await this.load(id);
+    return this.layout.readEnv(short);
+  }
+
   async inspect(id: SandboxId): Promise<SandboxInfo> {
     const { short, meta } = await this.load(id);
     return this.toInfo(meta, this.derivedState(meta, (await this.qemuPid(short)) !== undefined));

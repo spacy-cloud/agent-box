@@ -759,6 +759,11 @@ describe('a git repository directory under another name', () => {
     );
     await mkdir(join(dir, 'tools/bare/objects'), { recursive: true });
     await mkdir(join(dir, 'tools/bare/refs'), { recursive: true });
+    // git follows links here, so this is one too
+    await write(join(dir, 'tools/linked/HEAD'), 'ref: refs/heads/main\n');
+    await write(join(dir, 'tools/linked/config'), '[core]\n\tbare = true\n');
+    await symlink('../bare/objects', join(dir, 'tools/linked/objects'));
+    await symlink('../bare/refs', join(dir, 'tools/linked/refs'));
     const res = await exportWorkspace({
       record: r.record,
       provider: new FakeProvider(dir),
@@ -774,6 +779,7 @@ describe('a git repository directory under another name', () => {
         }),
       ]),
     );
+    expect(res.flagged.map((f) => f.path)).toContain('tools/linked');
     expect(res.flagged.map((f) => f.path)).not.toContain('fixtures/old');
     // a worktree's administrative folder: HEAD and commondir here, config, objects, refs there
     await write(join(dir, 'x/b/HEAD'), 'ref: refs/heads/main\n');

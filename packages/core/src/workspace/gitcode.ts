@@ -1,6 +1,6 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runGit } from './git.js';
 
 /**
@@ -10,6 +10,7 @@ import { runGit } from './git.js';
  * - the hooks directory of `core.hooksPath` (husky and similar keep it in the work tree),
  * - programs that config keys name with a path into the work tree (`core.fsmonitor`, pagers,
  *   editors, `diff.external`, filter/diff/merge drivers, credential helpers, aliases, ...),
+ *   also in the arguments of a git alias (`rebase --exec ./tools/check.sh`),
  * - config files that an `include`/`includeIf` pulls in from the work tree, whether they exist yet
  *   or not and whether the condition holds right now or not.
  * A writable mount of the work tree must not let a sandbox change these: prepare.ts mounts their
@@ -54,6 +55,7 @@ const COMMAND_KEY_RE = new RegExp(
       'submodule\\..+\\.update',
       '(browser|man)\\..+\\.(cmd|path)',
       'uploadpack\\.packobjectshook',
+      'gc\\.recentobjectshook',
       'tar\\..+\\.command',
       'imap\\.tunnel',
       'lfs\\.customtransfer\\..+\\.path',
@@ -65,6 +67,8 @@ const COMMAND_KEY_RE = new RegExp(
 const INCLUDE_KEY_RE = /^(include|includeif\..+)\.path$/s;
 /** Keys whose value is a directory git takes code from (hooks of new repositories). */
 const DIR_KEY_RE = /^init\.templatedir$/s;
+/** Addresses of a remote; `ext::<command>` runs the command. */
+const URL_KEY_RE = /^remote\..+\.(url|pushurl)$/s;
 const ALIAS_KEY_RE = /^alias\..+$/s;
 const BOOLEAN_RE = /^(true|false|yes|no|on|off|1|0)?$/i;
 
@@ -95,6 +99,7 @@ async function listConfig(
   cwd: string,
   env: Record<string, string>,
   depth = 0,
+  seen = new Set<string>(),
 ): Promise<Entry[]> {
   // In the repository's context, so that `includeIf "gitdir:..."` and `~/` in includes resolve as
   // they do for the user's own git.
@@ -126,8 +131,10 @@ async function listConfig(
     const file = e.origin.slice('file:'.length);
     const from = isAbsolute(file) ? dirname(file) : join(cwd, dirname(file));
     const target = isAbsolute(value) ? value : join(from, value);
-    if (await isFile(target)) {
-      out.push(...(await listConfig(['--file', target], gitDir, cwd, env, depth + 1)));
+    // each file once: files that include themselves or each other would multiply
+    if (!seen.has(target) && (await isFile(target))) {
+      seen.add(target);
+      out.push(...(await listConfig(['--file', target], gitDir, cwd, env, depth + 1, seen)));
     }
   }
   return out;
@@ -170,50 +177,188 @@ export function shellWords(cmd: string): string[] {
   return words;
 }
 
+/** A path a command or an alias names. */
+interface CodeRef {
+  path: string;
+  /** Not surely a path (a branch `origin/main`, a command in quotes): counts only if it exists. */
+  ifExists?: boolean;
+  /**
+   * Found inside this text, which may be one path with a space in it. A file of that name settles
+   * it only outside the work tree: inside, the sandbox could create one to hide the programs.
+   */
+  unless?: string;
+}
+
+/** Ways to write the work tree's top level and the home directory in a command. */
+const TOP_RE = /\$PWD\b|\$\{PWD\}|\$\(pwd\)|`pwd`|\$\(git rev-parse --show-toplevel\)/g;
+const HOME_RE = /\$HOME\b|\$\{HOME\}/g;
+
 /**
- * The paths a command value names: every word that contains a `/` (not a URL), and in a word with
- * `=` (`-oProxyCommand=./p.sh`, `core.fsmonitor=./x`) what follows the `=`. So `sh tools/x.sh`,
- * `!./tools/x.sh` and `ssh -o ProxyCommand=./tools/p.sh` count as well as `./tools/x.sh`.
+ * The paths a command value names: every word that contains a `/` (not a URL), in a word with `=`
+ * (`-oProxyCommand=./p.sh`, `core.fsmonitor=./x`) what follows the `=`, in an option with its value
+ * attached (`-F./ssh.conf`) the value, and in a quoted word with spaces (`sh -c './x.sh --all'`)
+ * the paths of that command. So `sh tools/x.sh`, `!./tools/x.sh`, `"$PWD/tools/x.sh"` and
+ * `ssh -o ProxyCommand=./tools/p.sh` count as well as `./tools/x.sh`.
  */
-function commandPaths(value: string): string[] {
+function commandPaths(value: string): CodeRef[] {
   let v = value.trim();
   if (v.startsWith('!')) v = v.slice(1);
   else if (BOOLEAN_RE.test(v)) return [];
-  const out: string[] = [];
-  for (const w of shellWords(v)) {
+  const out: CodeRef[] = [];
+  const word = (w: string, depth: number): void => {
+    if (!w.includes('/')) return;
+    if (/\s/.test(w)) {
+      // a path with a space in it, or a command in quotes
+      out.push({ path: w, ifExists: true });
+      if (depth >= 4) return;
+      const from = out.length;
+      const inner = shellWords(w);
+      for (const x of inner) word(x, depth + 1);
+      const program = inner[0] ?? '';
+      for (const ref of out.slice(from)) {
+        ref.unless ??= w;
+        // `/opt/Some App/bin/app`, where that does not exist: `App/bin/app` is no path
+        if (/^~?\//.test(program) && ref.path !== program && !/^\.{0,2}\//.test(ref.path))
+          ref.ifExists = true;
+      }
+      return;
+    }
     const eq = w.indexOf('=');
-    const p = eq >= 0 ? w.slice(eq + 1) : w;
-    if (p.includes('/') && !p.startsWith('-') && !p.includes('://')) out.push(p);
-  }
+    let p = eq >= 0 ? w.slice(eq + 1) : w;
+    if (/^-[A-Za-z]./.test(p)) p = p.slice(2);
+    if (p.startsWith('ext::')) p = p.slice('ext::'.length);
+    if (p.includes('/') && !p.startsWith('-') && !p.includes('://')) out.push({ path: p });
+  };
+  for (const w of shellWords(v.replace(TOP_RE, '.').replace(HOME_RE, '~'))) word(w, 0);
   return out;
 }
 
 /**
- * A git alias: with `!` a shell command; without, git arguments that start no program themselves,
- * except config set with `-c key=value` for a key that runs one (`-c core.fsmonitor=./x status`)
- * or names where code comes from (`-c core.hooksPath=hk commit`).
+ * Git commands whose arguments are revisions, paths and messages: none of them names a program.
+ * Every command that is not listed here or below may (another alias, a program `git-...`).
  */
-function aliasPaths(value: string): string[] {
+const PLAIN_COMMANDS = new Set(
+  (
+    'add am annotate apply blame branch bundle cat-file check-attr check-ignore checkout cherry ' +
+    'cherry-pick clean commit config count-objects describe diff diff-files diff-index diff-tree ' +
+    'for-each-ref format-patch fsck gc log ls-files ls-tree maintenance merge merge-base mv ' +
+    'name-rev notes range-diff read-tree reflog remote repack reset restore rev-list rev-parse ' +
+    'revert rm shortlog show show-branch show-ref sparse-checkout stash status switch symbolic-ref ' +
+    'tag update-index update-ref verify-commit verify-tag whatchanged worktree write-tree'
+  ).split(' '),
+);
+/** Git commands where only these options name a program, or a directory with hooks. */
+const CODE_OPTIONS: Record<string, string[]> = {
+  archive: ['--exec'],
+  clone: ['-u', '--upload-pack', '--template', '-c', '--config'],
+  difftool: ['-x', '--extcmd'],
+  fetch: ['--upload-pack'],
+  grep: ['-O', '--open-files-in-pager'],
+  init: ['--template'],
+  'ls-remote': ['--upload-pack', '--exec'],
+  mergetool: [],
+  pull: ['--upload-pack'],
+  push: ['--receive-pack', '--exec'],
+  rebase: ['-x', '--exec'],
+};
+/** Options of `git` itself that take the next word. */
+const GIT_VALUE_OPTIONS = new Set(['-C', '--namespace', '--super-prefix', '--attr-source']);
+
+/**
+ * A git alias: with `!` a shell command. Without, the arguments of git: `-c key=value` for a key
+ * that runs a program (`-c core.fsmonitor=./x status`) or names where code comes from
+ * (`-c core.hooksPath=hk commit`), `--exec-path` and `--git-dir`, and then a git command, of which
+ * several run a program they are given (`rebase --exec ./x`).
+ */
+function aliasPaths(value: string): CodeRef[] {
   const v = value.trim();
   if (v.startsWith('!')) return commandPaths(v);
   const words = shellWords(v);
-  const out: string[] = [];
-  for (let i = 0; i < words.length; i++) {
+  const out: CodeRef[] = [];
+  let i = 0;
+  for (; i < words.length; i++) {
     const w = words[i] as string;
-    const setting = w === '-c' ? words[++i] : w.startsWith('-c') ? w.slice(2) : undefined;
+    if (!w.startsWith('-')) break;
+    if (GIT_VALUE_OPTIONS.has(w)) {
+      i++;
+      continue;
+    }
+    const dir = /^--(?:exec-path|git-dir)=(.+)$/s.exec(w)?.[1];
+    if (dir !== undefined) out.push({ path: dir });
+    if (w === '--git-dir') out.push({ path: words[++i] ?? '' });
+    if (w === '--work-tree') i++;
+    const setting = w === '-c' ? words[++i] : /^-c./s.test(w) ? w.slice(2) : undefined;
     if (setting === undefined) continue;
-    const eq = setting.indexOf('=');
-    if (eq <= 0) continue;
-    const key = setting.slice(0, eq).toLowerCase();
-    const val = setting.slice(eq + 1).trim();
-    if (COMMAND_KEY_RE.test(key)) out.push(...commandPaths(val));
-    else if (
-      (key === 'core.hookspath' || DIR_KEY_RE.test(key) || INCLUDE_KEY_RE.test(key)) &&
-      val !== ''
-    )
-      out.push(val);
+    out.push(...settingPaths(setting));
+  }
+  const command = words[i] ?? '';
+  const args = words.slice(i + 1);
+  // `./x` is a path; `origin/main` more likely a branch
+  const argPaths = (w: string): CodeRef[] =>
+    commandPaths(quoteWord(w)).map((ref) =>
+      /^(\.{0,2}|~)\//.test(ref.path) ? ref : { ...ref, ifExists: true },
+    );
+  if (PLAIN_COMMANDS.has(command)) return out.filter((ref) => ref.path !== '');
+  const options = Object.hasOwn(CODE_OPTIONS, command) ? CODE_OPTIONS[command] : undefined;
+  // what `submodule foreach` and `bisect run` are given; their other forms run nothing
+  const runs = command === 'submodule' ? 'foreach' : command === 'bisect' ? 'run' : undefined;
+  if (options !== undefined) {
+    for (const [option, val] of optionValues(args, options)) {
+      if (option === '-c' || option === '--config') out.push(...settingPaths(val));
+      else if (option === '--template') out.push({ path: val });
+      else out.push(...argPaths(val));
+    }
+  } else {
+    const from = runs === undefined ? 0 : args.indexOf(runs);
+    if (from >= 0) for (const w of args.slice(from)) out.push(...argPaths(w));
+  }
+  if (options !== undefined || runs !== undefined)
+    for (const w of args) if (w.includes('ext::')) out.push(...argPaths(w));
+  return out.filter((ref) => ref.path !== '');
+}
+
+/** What a setting given with `-c key=value` names. */
+function settingPaths(setting: string): CodeRef[] {
+  const eq = setting.indexOf('=');
+  if (eq <= 0) return [];
+  const key = setting.slice(0, eq).toLowerCase();
+  const val = setting.slice(eq + 1).trim();
+  if (COMMAND_KEY_RE.test(key) || ALIAS_KEY_RE.test(key)) return commandPaths(val);
+  if (key === 'core.hookspath' || DIR_KEY_RE.test(key) || INCLUDE_KEY_RE.test(key))
+    return [{ path: val }];
+  return [];
+}
+
+/**
+ * The values that `args` gives to `options`: `-x v`, `-xv`, also after other letters (`-nO./v`),
+ * `--long v`, `--long=v` and, as git accepts it, a shortened `--lon=v`. Ends at `--`.
+ * (`-O` of grep takes its value only without a space.)
+ */
+function optionValues(args: string[], options: string[]): [option: string, value: string][] {
+  const out: [string, string][] = [];
+  for (let i = 0; i < args.length && args[i] !== '--'; i++) {
+    const w = args[i] as string;
+    const next = options.includes('-O') ? '' : (args[i + 1] ?? '');
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const name = eq < 0 ? w : w.slice(0, eq);
+      const option = options.find((o) => o.startsWith('--') && o.startsWith(name));
+      if (option !== undefined) out.push([option, eq < 0 ? next : w.slice(eq + 1)]);
+      continue;
+    }
+    if (!/^-[A-Za-z]/.test(w)) continue;
+    for (const option of options) {
+      if (option.startsWith('--')) continue;
+      const at = w.indexOf(option.slice(1));
+      if (at >= 1) out.push([option, w.slice(at + 1) || next]);
+    }
   }
   return out;
+}
+
+/** One word for `shellWords`. */
+function quoteWord(w: string): string {
+  return `'${w.replaceAll("'", "'\\''")}'`;
 }
 
 function expandHome(p: string, home: string): string {
@@ -333,13 +478,25 @@ export async function gitCodeInWorkTree(
     }
     found.set(key, { rel, why, exists, ...(link ? { link: true } : {}) });
   };
-  const add = async (p: string, why: string, base: string): Promise<void> => {
+  const add = async (ref: string | CodeRef, why: string, base: string): Promise<void> => {
+    const { path: p, unless } = typeof ref === 'string' ? { path: ref } : ref;
+    let ifExists = typeof ref !== 'string' && ref.ifExists === true;
+    if (unless !== undefined) {
+      const whole = resolve(base, expandHome(unless, home));
+      if (await isFile(whole)) {
+        const roots = [workTree, workTreeReal].map((r) => r + sep);
+        const real = await realpath(whole).catch(() => whole);
+        if (![whole, real].some((f) => roots.some((r) => f.startsWith(r)))) return;
+        ifExists = true;
+      }
+    }
     const expanded = expandHome(p, home);
     // not normalized: `..` after a link is resolved by the system, not by text
     const abs = isAbsolute(expanded)
       ? expanded
       : `${base.endsWith(sep) ? base : base + sep}${expanded}`;
     const hit = await insideWorkTree(abs, workTree, workTreeReal);
+    if (ifExists && !hit.real?.exists) return;
     const top = hit.lexical?.[0];
     if (hit.lexical !== undefined && top !== undefined && top !== '.git') {
       // A symbolic link on the way: the sandbox could point it elsewhere. Below the top level the
@@ -375,9 +532,13 @@ export async function gitCodeInWorkTree(
       // relative to the file that contains it; listed whether the file exists or the condition holds
       if (e.value.trim() !== '') await add(e.value.trim(), e.key, dirname(fileAbs));
     } else if (ALIAS_KEY_RE.test(e.key)) {
-      for (const p of aliasPaths(e.value)) await add(p, e.key, workTreeReal);
+      for (const ref of aliasPaths(e.value)) await add(ref, e.key, workTreeReal);
+    } else if (URL_KEY_RE.test(e.key)) {
+      if (e.value.trim().startsWith('ext::'))
+        for (const ref of commandPaths(e.value.trim().slice('ext::'.length)))
+          await add(ref, e.key, workTreeReal);
     } else if (COMMAND_KEY_RE.test(e.key)) {
-      for (const p of commandPaths(e.value)) await add(p, e.key, workTreeReal);
+      for (const ref of commandPaths(e.value)) await add(ref, e.key, workTreeReal);
     } else if (DIR_KEY_RE.test(e.key)) {
       if (e.value.trim() !== '') await add(e.value.trim(), e.key, workTreeReal);
     }

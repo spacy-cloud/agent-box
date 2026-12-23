@@ -430,6 +430,8 @@ async function doExport(
   for (const d of repoDirs) {
     const at = (name: string): string => (d === '' ? name : `${d}/${name}`);
     const isDir = async (name: string): Promise<boolean> => {
+      // git follows a symbolic link here
+      if (sandboxEntries.get(at(name))?.mode === '120000') return true;
       const prefix = `${at(name)}/`;
       for (const k of sandboxEntries.keys()) if (k.startsWith(prefix)) return true;
       try {

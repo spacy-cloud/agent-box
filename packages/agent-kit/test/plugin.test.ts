@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { TOOL_NAMES } from '@abox/mcp';
+import { GUARD_CASES } from './guard-cases.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(root, '..', '..');
@@ -262,7 +263,7 @@ describe('agent-kit plugin', () => {
         e.hooks.some((h) => h.command.includes('hooks/guard-abox-admin.sh')),
       );
       expect(entry?.matcher.split('|')).toEqual(
-        expect.arrayContaining(['Bash', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit']),
+        expect.arrayContaining(['Bash', 'Monitor', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit']),
       );
       expect(() => accessSync(script, constants.X_OK)).not.toThrow();
     });
@@ -307,7 +308,7 @@ describe('agent-kit plugin', () => {
       ['for i in a1 b2; do abox approvals approve $i; done', true],
       ['if true; then abox approvals approve a1; fi', true],
       ['echo a1 | xargs abox approvals approve', true],
-      ['sudo -u joern abox approvals approve a1', true],
+      ['sudo -u someone abox approvals approve a1', true],
       ['timeout 30 abox approvals approve a1', true],
       ['echo "$(abox approvals approve a1)"', true],
       ['echo `abox approvals approve a1`', true],
@@ -369,6 +370,78 @@ describe('agent-kit plugin', () => {
       ['cd ~/.config; cd abox; echo x > policy.yaml', true],
       ['tar -czf /tmp/backup.tgz -C ~/.config/abox .', false],
       ['cp ~/.config/abox/policy.yaml ~/backup/', false],
+      // quoting that a simple reading gets wrong: the command after it is still seen
+      ['cat <<-EOF\n\thello\n\tEOF\nabox approvals approve a1', true],
+      ["echo $'it\\'s'; abox approvals approve a1; echo 'x'", true],
+      ['echo "${x:-"\'"}"; abox approvals approve a1; echo "\'"', true],
+      ['echo "$(case x in x) abox approvals approve a1;; esac)"', true],
+      ['echo `echo \\`abox approvals approve a1\\``', true],
+      ['cat <<<EOF\nabox approvals approve a1', true],
+      ["cat <<'E OF'\nfoo\nE OF\nabox approvals approve a1", true],
+      ['echo $[1<<2]\nabox approvals approve a1', true],
+      ['a[1<<2]=3\nabox approvals approve a1', true],
+      ['[[ a =~ # ]]; abox approvals approve a1', true],
+      ['cat <(abox approvals approve a1)', true],
+      ['echo foo \\\n# abox approvals approve a1', false],
+      ['cat <<-EOF\n\tabox approvals approve a1\n\tEOF', false],
+      ['echo "${a:-\'x y\'}" "it\'s"; abox ls', false],
+      // text that a shell is given to run
+      ['eval "true; abox approvals approve a1"', true],
+      ['if true; then eval "abox approvals approve a1"; fi', true],
+      ["bash -c 'abox approvals approve a1'", true],
+      ['bash -c \'grep -rn "abox approvals approve" docs\'', false],
+      ["bash <<< 'abox approvals approve a1'", true],
+      ["echo 'abox approvals approve a1' | sudo sh", true],
+      ["echo 'abox approvals approve a1' | tee notes", false],
+      ["source /dev/stdin <<'EOF'\nabox approvals approve a1\nEOF", true],
+      ["cat <<'EOF' |\nabox approvals approve a1\nEOF\nsh", true],
+      ["{\nsh\n} <<'EOF'\nabox approvals approve a1\nEOF", true],
+      ['bash -c "$(cat <<\'EOF\'\nabox approvals approve a1\nEOF\n)"', true],
+      ['echo approve a1 | xargs abox approvals', true],
+      ['abox ls -q | xargs -n1 abox inspect', false],
+      ['git ls-files | xargs grep abox', false],
+      // the name of a shell in other text does not make a here-document commands
+      [
+        'gh pr create --title "feat: bash completion" --body-file - <<\'EOF\'\nabox approvals approve needs a terminal\nEOF',
+        false,
+      ],
+      ["cat > docs/bash <<'EOF'\nabox approvals approve a1\nEOF", false],
+      // redirections and options between the words
+      ['abox</dev/null approvals approve a1', true],
+      ['abox approvals 2>&1 approve a1', true],
+      ['abox create t &>/tmp/log --yes', true],
+      ['abox approvals --json approve a1', true],
+      ['$(which abox) approvals approve a1', true],
+      ['sudo -- abox create t --yes', true],
+      ['abox extend s1 --ttl 9h --yes', true],
+      ['abox template build t --yes', true],
+      ['npm --prefix ~/src/abox run build -y', false],
+      // writing the policy file: the destination, wherever redirections and options are
+      ['cp /tmp/p.yaml ~/.config/abox/policy.yaml 2>/dev/null', true],
+      ['cp /tmp/policy.yaml ~/.config/abox/ -v 2>&1 | cat', true],
+      ['cp -ft ~/.config/abox /tmp/policy.yaml', true],
+      ['cp -r /tmp/abox ~/.config/', true],
+      ['cp /tmp/policy.yaml "$XDG_CONFIG_HOME/abox/"', true],
+      ['cd -P ~/.config/abox && echo x > policy.yaml', true],
+      ['cd ~/.config/abox && y=$(cd /tmp; pwd); echo x > policy.yaml', true],
+      ['echo x > ~/.config/abox/polic?.yaml', true],
+      ["sed -n '1,$w /home/u/.config/abox/policy.yaml' /tmp/in", true],
+      ['rm -rf ~/.config/abox', true],
+      ['mv ~/.config/abox /tmp/old', true],
+      ['wget -P ~/.config/abox/ https://example.org/policy.yaml', true],
+      ['sudo -u cat tee ~/.config/abox/policy.yaml < /tmp/p', true],
+      ['find /tmp -name p -exec cp {} ~/.config/abox \\;', true],
+      ['git -C ~/.config/abox checkout policy.yaml', true],
+      // reading it, or working elsewhere
+      ['cat ~/.config/abox/policy.yaml 2>/dev/null | head -5', false],
+      ["grep '>' ~/.config/abox/policy.yaml", false],
+      ['test -f ~/.config/abox/policy.yaml && echo yes', false],
+      ["awk '/network/' ~/.config/abox/policy.yaml", false],
+      ['sudo -u someone cat ~/.config/abox/policy.yaml', false],
+      ['abox policy validate ~/.config/abox/policy.yaml', false],
+      ['cp -r ~/.config/abox /tmp/backup', false],
+      ['cd ~/.config/abox && ls; cd ~/proj/x && echo y > policy.yaml', false],
+      ['(cd ~/.config/abox; ls); echo x > policy.yaml', false],
     ])('"%s" is refused=%s', (command, refused) => {
       const r = call(bash(command));
       expect(r.status).toBe(0);
@@ -382,6 +455,26 @@ describe('agent-kit plugin', () => {
       }
     });
 
+    it.each(GUARD_CASES)('"%s" is refused=%s (guard-cases.ts)', (command, refused) => {
+      const r = call(bash(command));
+      expect(r.stderr).toBe('');
+      expect(r.stdout.includes('"deny"')).toBe(refused);
+    });
+
+    it.each([
+      ['here-documents', `cat ${'<<A '.repeat(15000)}\n`],
+      ['redirections', `echo ${'>a'.repeat(8000)}`],
+      ['subshells', '(a)'.repeat(5000)],
+      ['a variable that doubles', `P=~/.config/abox;${'P=$P$P;'.repeat(2000)}`],
+      ['uses of a long path', `P=/${'a'.repeat(450)}/abox;${'echo $P;'.repeat(1500)}`],
+      ['directories', 'cd ~/.config/abox;cd a;'.repeat(800)],
+    ])('takes no long time for many %s', (_what, command) => {
+      const started = Date.now();
+      const r = call(bash(`abox ls; ${command}`));
+      expect(Date.now() - started).toBeLessThan(4000);
+      expect(r.signal).toBeNull();
+    });
+
     it('checks very long commands line by line, in time', () => {
       const body = Array.from({ length: 20000 }, (_, i) => `line ${i} of a file`).join('\n');
       const started = Date.now();
@@ -393,13 +486,18 @@ describe('agent-kit plugin', () => {
     });
 
     it('refuses a command it cannot take apart, and stays strict for very long ones', () => {
-      const deep = call(bash(`${'$('.repeat(200)}true${')'.repeat(200)}`));
+      const deep = call(bash(`${'$('.repeat(200)}abox ls${')'.repeat(200)}`));
       expect(deep.stdout).toContain('could not check');
       const pad = `# ${'x'.repeat(70000)}\n`;
       for (const hidden of [
         '"abox" approvals approve a1',
         "a''box approvals approve a1",
         'ab\\\nox approvals approve a1',
+        'cat <<<foo\nabox approvals approve a1',
+        "cat <<'EOF-1'\nx\nEOF-1\nabox approvals approve a1",
+        'echo $((1<<x))\nabox approvals approve a1',
+        'cp /tmp/p ~/.config/abox/policy.yaml 2>/dev/null',
+        'cat <<EOF\n$(\nabox approvals approve a1\n)\nEOF',
       ]) {
         expect(call(bash(pad + hidden)).stdout, hidden).toContain('"deny"');
       }
@@ -408,6 +506,18 @@ describe('agent-kit plugin', () => {
         bash(`cat > docs/big.md <<'EOF'\n${'x'.repeat(70000)}\nabox approvals approve a1\nEOF`),
       );
       expect(doc.stdout).toBe('');
+      const quoted = call(
+        bash(`cat > docs/big.md <<'EOF'\n${'x'.repeat(70000)}\n\`abox policy edit\`\nEOF`),
+      );
+      expect(quoted.stdout).toBe('');
+    });
+
+    it('checks the command of a monitor too', () => {
+      const r = call({
+        tool_name: 'Monitor',
+        tool_input: { command: 'abox approvals approve a1', description: 'x', timeout_ms: 1000 },
+      });
+      expect(r.stdout).toContain('"deny"');
     });
 
     it('refuses writing the policy file with the file tools', () => {

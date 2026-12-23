@@ -643,6 +643,12 @@ export function defineProviderContract(opts: ContractOptions): void {
           expect(r.stdout).toBe('from-request|from-spec|request');
           const again = await sh(id, 'printf "%s|%s" "$CT_REQ_VAR" "$CT_OVERRIDE"');
           expect(again.stdout).toBe('|spec');
+          // what the manager masks secrets by, from the backend's own record
+          if (provider.createdEnv)
+            expect(await provider.createdEnv(id)).toMatchObject({
+              CT_SPEC_VAR: 'from-spec',
+              CT_OVERRIDE: 'spec',
+            });
         });
 
         test('stdin (string and Buffer) is passed to the process', async () => {

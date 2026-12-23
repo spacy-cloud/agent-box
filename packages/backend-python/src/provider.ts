@@ -716,6 +716,11 @@ export class PythonProvider implements SandboxProvider {
   // Inspection
   // -------------------------------------------------------------------------
 
+  async createdEnv(id: SandboxId): Promise<Record<string, string>> {
+    const { provider } = await this.route(id);
+    return provider.createdEnv ? provider.createdEnv(id) : {};
+  }
+
   async inspect(id: SandboxId): Promise<SandboxInfo> {
     const r = await this.route(id);
     if (r.mode === 'venv') await this.venvLayoutOf(id);

@@ -336,6 +336,106 @@ describe('prepareWorkspace', () => {
       });
 
       it.each([
+        ['alias.a', 'rebase --exec ./tools/x.sh origin/main'],
+        ['alias.a', 'rebase -x "./tools/x.sh --all" origin/main'],
+        ['alias.a', 'submodule foreach ./tools/x.sh'],
+        ['alias.a', 'bisect run tools/x.sh'],
+        ['alias.a', 'difftool -x ./tools/x.sh'],
+        ['alias.a', 'fetch --upload-pack=./tools/x.sh'],
+        ['alias.a', 'fetch --upload=./tools/x.sh'],
+        ['alias.a', 'grep -nO./tools/x.sh TODO'],
+        ['alias.a', 'init --template=./tools'],
+        ['alias.a', 'clone -c core.hooksPath=tools'],
+        ['alias.a', 'clone ext::./tools/x.sh'],
+        ['alias.a', '--exec-path=./tools status'],
+        ['alias.a', '-p -c core.fsmonitor=./tools/x.sh status'],
+        ['gc.recentObjectsHook', './tools/x.sh'],
+        ['remote.o.url', 'ext::./tools/x.sh'],
+        ['core.sshCommand', 'ssh -F./tools/x.sh'],
+        ['core.fsmonitor', '"$PWD/tools/x.sh"'],
+        ['core.pager', "sh -c './tools/x.sh | less'"],
+      ])('protects the program in %s = %s', async (key, value) => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'tools/x.sh'), '#!/bin/sh\n');
+        git(src, 'config', key, value);
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r).sort()).toEqual(['.git', 'tools']);
+        expect(r.warnings.join('\n')).not.toMatch(/--all|less/);
+      });
+
+      it('branches and paths in the arguments of an alias are no programs', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'docs/x.md'), 'x\n');
+        git(src, 'config', 'alias.a', 'rebase -i origin/main');
+        git(src, 'config', 'alias.b', 'merge --no-ff feature/x');
+        git(src, 'config', 'alias.c', 'log -p -- docs/x.md');
+        git(src, 'config', 'alias.d', 'push origin HEAD:refs/heads/x');
+        git(src, 'config', 'alias.e', 'lg origin/main');
+        for (const [i, v] of [
+          'grep -n TODO -- docs/x.md',
+          'grep -O -e x docs/x.md',
+          'sparse-checkout set docs docs/x.md',
+          'update-index --assume-unchanged docs/x.md',
+          'submodule update --init ./docs/x.md',
+          'difftool -- docs/x.md',
+          'check-ignore -v docs/x.md',
+          'config --file ./docs/x.md -l',
+        ].entries())
+          git(src, 'config', `alias.h${i}`, v);
+        const r = await mountOf(src, sandboxDir);
+        expect(readonly(r)).toEqual(['.git']);
+        expect(r.warnings.join('\n')).not.toContain('alias.');
+      });
+
+      it('a program outside with a space in its path is one path', async () => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(root, 'Some App/bin/app'), '#!/bin/sh\n');
+        await write(join(src, 'my tools/x.sh'), '#!/bin/sh\n');
+        await write(join(src, 'tools/x.sh'), '#!/bin/sh\n');
+        git(src, 'config', 'core.editor', `"${join(root, 'Some App/bin/app')}" -n -w`);
+        git(src, 'config', 'sequence.editor', '"/no/such App/bin/app" -w');
+        git(src, 'config', 'core.pager', "'./my tools/x.sh' --all");
+        const r = await mountOf(src, sandboxDir);
+        // in the work tree both readings count: a file there proves nothing
+        expect(readonly(r).sort()).toEqual(['.git', 'my tools', 'tools']);
+        expect(r.warnings.join('\n')).not.toMatch(/App/);
+      });
+
+      it.each([
+        ['alias.a', "rebase --exec 'sh tools/x.sh' main", 'sh tools/x.sh'],
+        ['core.fsmonitor', "sh -c 'exec ./tools/x.sh'", 'exec ./tools/x.sh'],
+        ['core.pager', "'./tools/x.sh --all'", './tools/x.sh --all'],
+      ])('a file named like the command in %s = %s hides nothing', async (key, value, decoy) => {
+        const { root, src, sandboxDir } = await setup();
+        await write(join(src, 'tools/x.sh'), '#!/bin/sh\n');
+        git(src, 'config', key, value);
+        await write(join(src, decoy), 'x\n');
+        expect(readonly(await mountOf(src, sandboxDir))).toContain('tools');
+        // nor through a link outside that leads into the work tree
+        await symlink(src, join(root, 'li nk'));
+        git(src, 'config', key, `sh -c '${join(root, 'li nk')}/tools/x.sh'`);
+        expect(readonly(await mountOf(src, sandboxDir))).toContain('tools');
+      });
+
+      it('warns about a missing program that a quoted command names', async () => {
+        const { src, sandboxDir } = await setup();
+        git(src, 'config', 'core.pager', "sh -c '/usr/bin/env ./new/x.sh'");
+        expect((await mountOf(src, sandboxDir)).warnings.join('\n')).toContain('new/x.sh');
+      });
+
+      it('a config file that includes itself several times is read once', async () => {
+        const { src, sandboxDir } = await setup();
+        await write(join(src, 'team.gitconfig'), '[include]\n\tpath = team.gitconfig\n'.repeat(3));
+        await write(
+          join(src, '.git/config'),
+          `${await readFile(join(src, '.git/config'), 'utf8')}[include]\n\tpath = ../team.gitconfig\n`,
+        );
+        const started = Date.now();
+        await mountOf(src, sandboxDir).catch(() => undefined); // git itself refuses the config
+        expect(Date.now() - started).toBeLessThan(5000);
+      });
+
+      it.each([
         ['tar.tgz2.command', './tools/c.sh'],
         ['imap.tunnel', './tools/c.sh'],
         ['lfs.customtransfer.t.path', 'tools/c.sh'],
